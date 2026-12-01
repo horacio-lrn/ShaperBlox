@@ -59,6 +59,9 @@ public:
 
     static double divisionToBeats(int index) noexcept;
 
+    // Prefijo de los parámetros del seguidor de envolvente de cada módulo ("vol", "flt", ...).
+    static juce::String envPrefix(int module);
+
     juce::AudioProcessorValueTreeState apvts;
     std::array<ShapeCurve, NumModules> curves;
     ScopeBuffer scope;
@@ -134,6 +137,34 @@ private:
 
     double sampleRate = 44100.0;
     double phase = 0.0;
+    // Seguidor de envolvente: parámetros, valores ya convertidos al bloque y estado por módulo.
+    struct EnvParams
+    {
+        std::atomic<float>* atk = nullptr;
+        std::atomic<float>* hold = nullptr;
+        std::atomic<float>* rel = nullptr;
+        std::atomic<float>* thr = nullptr;
+        std::atomic<float>* sens = nullptr;
+        std::atomic<float>* amt = nullptr;
+        std::atomic<float>* mode = nullptr;   // 0 Off, 1 Follow, 2 Duck
+    };
+    struct EnvBlock
+    {
+        double attackCoeff = 0.0, releaseCoeff = 0.0;
+        int holdSamples = 0;
+        double thresholdDb = -24.0, sensDb = 0.0, amount = 0.0;
+        int mode = 0;
+    };
+    struct EnvState
+    {
+        double env = 0.0;
+        int hold = 0;
+    };
+    std::array<EnvParams, NumModules> envParams;
+    std::array<EnvState, NumModules> envState {};
+    std::array<double, NumModules> curveSmooth { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+
+    // Valor final de cada módulo (curva suavizada + seguidor de envolvente).
     std::array<double, NumModules> smoothed { 1.0, 1.0, 1.0, 1.0 };
     float inputEnv = 0.0f;
     bool audioAbove = false;

@@ -268,11 +268,34 @@ void CurveEditorComponent::mouseUp(const juce::MouseEvent&)
 
 // ============================ ModuleTab ============================
 
+namespace
+{
+    // Prefijo de parámetros del seguidor de envolvente según el nombre de la pestaña.
+    juce::String envPrefixFor(const juce::String& name)
+    {
+        static const char* const names[] = { "Volume", "Filter", "Drive", "Crush", "Pitch",
+                                             "Reverb", "Pan", "Width", "Liquid", "Time", "Noise" };
+        for (int m = 0; m < (int) ShaperBloxProcessor::NumModules; ++m)
+            if (name == names[m])
+                return ShaperBloxProcessor::envPrefix(m);
+        return {};
+    }
+}
+
 ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::String& name,
                      const std::vector<Control>& controls)
     : processor(p), curveRef(curve), curveEditor(curve, p.scope)
 {
-    juce::ignoreUnused(name);
+    // Controles del seguidor de envolvente, comunes a todos los módulos.
+    auto allControls = controls;
+    const auto p = envPrefixFor(name);
+    allControls.push_back({ "Env mode", p + "EMode", true, { "Off", "Follow", "Duck" } });
+    allControls.push_back({ "Attack", p + "Atk", false, {} });
+    allControls.push_back({ "Hold", p + "Hold", false, {} });
+    allControls.push_back({ "Release", p + "Rel", false, {} });
+    allControls.push_back({ "Threshold", p + "Thr", false, {} });
+    allControls.push_back({ "Sensitivity", p + "Sens", false, {} });
+    allControls.push_back({ "Env amount", p + "EAmt", false, {} });
     addAndMakeVisible(curveEditor);
 
     for (auto* b : { &undoButton, &redoButton, &copyButton, &pasteButton, &randomButton, &selectButton, &drawButton })
@@ -313,7 +336,7 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     addAndMakeVisible(segmentBox);
 
     // Controles propios del módulo.
-    for (const auto& c : controls)
+    for (const auto& c : allControls)
     {
         Row row;
         row.label = std::make_unique<juce::Label>();

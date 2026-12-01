@@ -49,6 +49,20 @@ Limitaciones de esta versión:
 - Time usa interpolación lineal y los cambios de bucle pueden producir clics. Se pulirá tras probarlo.
 - El módulo Time no está sincronizado con el BPM todavía.
 
+## Seguidor de envolvente (todos los módulos)
+
+Cada módulo tiene su propio seguidor de envolvente, que mide el nivel de entrada y modifica la curva del efecto:
+
+- **Env Mode:** Off (sin efecto), Follow (el efecto sigue al sonido de entrada) o Duck (el efecto baja cuando suena la entrada).
+- **Attack:** 0.1 ms – 500 ms. Velocidad con la que el seguidor sube.
+- **Hold:** 0 – 1 s. Tiempo que mantiene el valor antes de liberar.
+- **Release:** 1 ms – 2 s. Velocidad con la que el seguidor baja.
+- **Threshold:** −60 a 0 dB. Nivel a partir del cual el seguidor reacciona. Alcanza el máximo 30 dB por encima del umbral.
+- **Sensitivity:** ±12 dB. Ganancia aplicada a la detección.
+- **Env Amount:** 0 – 100 %. Cuánto domina el seguidor sobre la curva.
+
+Follow y Duck se han unido en un selector (Off / Follow / Duck) en lugar de dos interruptores independientes.
+
 Pendiente: Fase 5 (presets, pruebas y empaquetado).
 
 ## Compilación

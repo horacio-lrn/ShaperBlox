@@ -7,6 +7,14 @@ namespace
 {
     constexpr int scopeDecimation = 64; // una muestra de visualización cada 64 muestras de audio
 
+    // Off: valor de la curva. Follow: el efecto sigue a la entrada. Duck: lo contrario.
+    inline double applyFollower(double curve, double env, int mode, double amount) noexcept
+    {
+        if (mode == 0) return curve;
+        const double target = mode == 1 ? env : 1.0 - env;
+        return (1.0 - amount) * curve + amount * target;
+    }
+
     // Mapeo logarítmico 20 Hz – 20 kHz.
     inline double normToHz(double n) noexcept
     {
@@ -94,6 +102,19 @@ ShaperBloxProcessor::ShaperBloxProcessor()
     params.nzBase  = apvts.getRawParameterValue("nzBase");
     params.nzDepth = apvts.getRawParameterValue("nzDepth");
     params.nzMix   = apvts.getRawParameterValue("nzMix");
+
+    for (int m = 0; m < NumModules; ++m)
+    {
+        const auto p = envPrefix(m);
+        auto& e = envParams[(size_t) m];
+        e.atk  = apvts.getRawParameterValue(p + "Atk");
+        e.hold = apvts.getRawParameterValue(p + "Hold");
+        e.rel  = apvts.getRawParameterValue(p + "Rel");
+        e.thr  = apvts.getRawParameterValue(p + "Thr");
+        e.sens = apvts.getRawParameterValue(p + "Sens");
+        e.amt  = apvts.getRawParameterValue(p + "EAmt");
+        e.mode = apvts.getRawParameterValue(p + "EMode");
+    }
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createLayout()
@@ -188,6 +209,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
     list.push_back(std::make_unique<P>(ID{ "nzDepth", 1 }, "Noise Depth", 0.0f, 1.0f, 1.0f));
     list.push_back(std::make_unique<P>(ID{ "nzMix", 1 }, "Noise Amount", 0.0f, 1.0f, 0.0f));
 
+    // ---- Seguidor de envolvente por módulo (7 controles x 11 módulos) ----
+    for (int m = 0; m < NumModules; ++m)
+    {
+        const auto p = envPrefix(m);
+        list.push_back(std::make_unique<C>(ID{ p + "EMode", 1 }, "Env Mode",
+            juce::StringArray{ "Off", "Follow", "Duck" }, 0));
+        list.push_back(std::make_unique<P>(ID{ p + "Atk", 1 }, "Env Attack", 0.0f, 1.0f, 0.3f));
+        list.push_back(std::make_unique<P>(ID{ p + "Hold", 1 }, "Env Hold", 0.0f, 1.0f, 0.2f));
+        list.push_back(std::make_unique<P>(ID{ p + "Rel", 1 }, "Env Release", 0.0f, 1.0f, 0.5f));
+        list.push_back(std::make_unique<P>(ID{ p + "Thr", 1 }, "Env Threshold", 0.0f, 1.0f, 0.6f));
+        list.push_back(std::make_unique<P>(ID{ p + "Sens", 1 }, "Env Sensitivity", 0.0f, 1.0f, 0.5f));
+        list.push_back(std::make_unique<P>(ID{ p + "EAmt", 1 }, "Env Amount", 0.0f, 1.0f, 1.0f));
+    }
+
     return { list.begin(), list.end() };
 }
 
@@ -197,11 +232,19 @@ double ShaperBloxProcessor::divisionToBeats(int index) noexcept
     return beats[juce::jlimit(0, 6, index)];
 }
 
+juce::String ShaperBloxProcessor::envPrefix(int module)
+{
+    static const char* const prefixes[] = { "vol", "flt", "drv", "crs", "pit", "rev", "pan", "wid", "liq", "tm", "nz" };
+    return prefixes[juce::jlimit(0, (int) NumModules - 1, module)];
+}
+
 void ShaperBloxProcessor::prepareToPlay(double newSampleRate, int)
 {
     sampleRate = newSampleRate;
     phase = (double) params.phase->load();
     smoothed.fill(1.0);
+    curveSmooth.fill(1.0);
+    envState.fill(EnvState {});
     inputEnv = 0.0f;
     audioAbove = false;
     scopeMaxVal = 0.0f;
@@ -303,6 +346,23 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     const float nzDepth = params.nzDepth->load();
     const float nzMix  = params.nzMix->load();
 
+    // Parámetros del seguidor de envolvente convertidos una vez por bloque.
+    std::array<EnvBlock, NumModules> envBlock;
+    for (int m = 0; m < NumModules; ++m)
+    {
+        const auto& e = envParams[(size_t) m];
+        auto& d = envBlock[(size_t) m];
+        const double atkSec = 0.0001 * std::pow(5000.0, (double) e.atk->load());   // 0.1 ms – 500 ms
+        const double relSec = 0.001 * std::pow(2000.0, (double) e.rel->load());    // 1 ms – 2 s
+        d.attackCoeff = 1.0 - std::exp(-1.0 / (atkSec * sampleRate));
+        d.releaseCoeff = 1.0 - std::exp(-1.0 / (relSec * sampleRate));
+        d.holdSamples = (int) ((double) e.hold->load() * sampleRate);             // 0 – 1 s
+        d.thresholdDb = -60.0 + 60.0 * (double) e.thr->load();                    // -60 – 0 dB
+        d.sensDb = -12.0 + 24.0 * (double) e.sens->load();                        // ±12 dB
+        d.amount = (double) e.amt->load();
+        d.mode = (int) e.mode->load();
+    }
+
     // ---- Tempo del host ----
     double bpm = 120.0;
     double ppq = 0.0;
@@ -373,8 +433,38 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         for (int m = 0; m < NumModules; ++m)
             target[(size_t) m] = curves[(size_t) m].evaluate(curvePhase);
 
+        // Nivel de entrada (pico de ambos canales, antes de procesar esta muestra).
+        float inPeak = 0.0f;
+        for (int ch = 0; ch < numChannels; ++ch)
+            inPeak = juce::jmax(inPeak, std::abs(buffer.getSample(ch, i)));
+        const double inDb = juce::Decibels::gainToDecibels((double) inPeak, -120.0);
+
         for (int m = 0; m < NumModules; ++m)
-            smoothed[(size_t) m] = smoothCoeff * smoothed[(size_t) m] + (1.0 - smoothCoeff) * target[(size_t) m];
+        {
+            const auto mi = (size_t) m;
+            curveSmooth[mi] = smoothCoeff * curveSmooth[mi] + (1.0 - smoothCoeff) * target[mi];
+
+            // Seguidor de envolvente: ataque, mantenimiento y liberación.
+            const auto& d = envBlock[mi];
+            auto& s = envState[mi];
+            const double levelDb = inDb + d.sensDb;
+            const double envTarget = juce::jlimit(0.0, 1.0, (levelDb - d.thresholdDb) / 30.0);
+            if (envTarget >= s.env)
+            {
+                s.env += (envTarget - s.env) * d.attackCoeff;
+                s.hold = d.holdSamples;
+            }
+            else if (s.hold > 0)
+            {
+                --s.hold;
+            }
+            else
+            {
+                s.env += (envTarget - s.env) * d.releaseCoeff;
+            }
+
+            smoothed[mi] = applyFollower(curveSmooth[mi], s.env, d.mode, d.amount);
+        }
 
         // ---- Valores de cada módulo ----
         const double pitchNorm = (1.0 - pitchDepth) * pitchBase + pitchDepth * smoothed[Pitch];
