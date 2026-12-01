@@ -2,14 +2,16 @@
 
 #include "PluginProcessor.h"
 
-// Lienzo de la curva. Modo Select: arrastra puntos y handles Bézier, doble clic añade,
-// clic derecho borra. Modo Draw: dibuja libremente con el ratón.
-class CurveEditorComponent : public juce::Component
+// Lienzo de la curva. Dibuja la señal de salida de fondo y, encima, la curva
+// (modo Select: arrastrar puntos y handles, doble clic añade, clic derecho borra;
+//  modo Draw: dibujo libre con el ratón).
+class CurveEditorComponent : public juce::Component, private juce::Timer
 {
 public:
     enum class Tool { Select, Draw };
 
-    explicit CurveEditorComponent(ShapeCurve& curve);
+    CurveEditorComponent(ShapeCurve& curve, const ShaperBloxProcessor::ScopeBuffer& scopeBuffer);
+    ~CurveEditorComponent() override;
 
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
@@ -17,70 +19,105 @@ public:
     void mouseUp(const juce::MouseEvent&) override;
 
     void setTool(Tool t) { tool = t; }
-    Tool getTool() const noexcept { return tool; }
-
-    // Aplica un tipo de segmento al punto seleccionado.
     void setSelectedSegmentType(ShapeCurve::SegmentType type);
-    void setVisualRefresh() { repaint(); }
 
 private:
+    void timerCallback() override { repaint(); }
+
     enum class Drag { None, Point, Handle, Draw };
 
     ShapeCurve& curveRef;
+    const ShaperBloxProcessor::ScopeBuffer& scopeRef;
     Tool tool = Tool::Select;
     Drag dragMode = Drag::None;
-    int selected = -1;     // índice del punto seleccionado
-    int dragIndex = -1;    // índice del punto que se arrastra
+    int selected = -1;
+    int dragIndex = -1;
 
     juce::Rectangle<float> plotArea() const;
     juce::Point<float> toLocal(double x, double y) const;
     juce::Point<double> toCurve(juce::Point<float> p) const;
     int hitPoint(juce::Point<float> p) const;
     int hitHandle(juce::Point<float> p) const;
-
     void drawAt(juce::Point<float> p);
+    void paintScope(juce::Graphics& g) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CurveEditorComponent)
+};
+
+// Pestaña de un módulo: barra de herramientas, curva y sus controles propios.
+class ModuleTab : public juce::Component
+{
+public:
+    struct Control
+    {
+        juce::String label;
+        juce::String paramId;
+        bool isCombo = false;
+        juce::StringArray comboItems;
+    };
+
+    ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::String& name,
+              const std::vector<Control>& controls);
+    ~ModuleTab() override = default;
+
+    void resized() override;
+    void undo();
+    void redo();
+    void copy();
+    void paste();
+    void randomize();
+
+private:
+    ShaperBloxProcessor& processor;
+    ShapeCurve& curveRef;
+    CurveEditorComponent curveEditor;
+
+    juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
+    juce::TextButton copyButton { "Copy" }, pasteButton { "Paste" }, randomButton { "Random" };
+    juce::TextButton selectButton { "Select" }, drawButton { "Draw" };
+    juce::ComboBox presetBox, segmentBox;
+
+    struct Row
+    {
+        std::unique_ptr<juce::Label> label;
+        std::unique_ptr<juce::Slider> slider;
+        std::unique_ptr<juce::ComboBox> combo;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sliderAtt;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAtt;
+    };
+    std::vector<Row> rows;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModuleTab)
 };
 
 class ShaperBloxEditor : public juce::AudioProcessorEditor
 {
 public:
     explicit ShaperBloxEditor(ShaperBloxProcessor&);
-    ~ShaperBloxEditor() override;
+    ~ShaperBloxEditor() override = default;
 
     void paint(juce::Graphics&) override;
     void resized() override;
     bool keyPressed(const juce::KeyPress&) override;
 
 private:
-    void doUndo();
-    void doRedo();
-    void doCopy();
-    void doPaste();
-    void doRandom();
-
     ShaperBloxProcessor& processor;
-    CurveEditorComponent curveEditor;
 
-    // Barra superior
-    juce::TextButton undoButton{ "Undo" }, redoButton{ "Redo" };
-    juce::TextButton copyButton{ "Copy" }, pasteButton{ "Paste" }, randomButton{ "Random" };
-    juce::TextButton selectButton{ "Select" }, drawButton{ "Draw" };
-    juce::ComboBox presetBox;
-    juce::ComboBox segmentBox;
-
-    // Controles
-    juce::Slider amountSlider, offsetSlider, phaseSlider, mixSlider, smoothSlider;
-    juce::Slider rateSlider, thresholdSlider;
+    // Temporización compartida por todos los módulos.
+    juce::Label timeLabel;
     juce::ComboBox timeModeBox, divisionBox, triggerBox;
-    juce::Label amountLabel, offsetLabel, phaseLabel, mixLabel, smoothLabel;
-    juce::Label rateLabel, thresholdLabel, timeModeLabel, divisionLabel, triggerLabel;
+    juce::Slider rateSlider, thresholdSlider, offsetSlider, phaseSlider, smoothSlider;
+    juce::Label rateLabel, thresholdLabel, offsetLabel, phaseLabel, smoothLabel;
+    juce::Label timeModeLabel, divisionLabel, triggerLabel;
 
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using ComboAtt  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-    std::unique_ptr<SliderAtt> amountAtt, offsetAtt, phaseAtt, mixAtt, smoothAtt, rateAtt, thresholdAtt;
+    using ComboAtt = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    std::unique_ptr<SliderAtt> rateAtt, thresholdAtt, offsetAtt, phaseAtt, smoothAtt;
     std::unique_ptr<ComboAtt> timeModeAtt, divisionAtt, triggerAtt;
+
+    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
+
+    ModuleTab* activeTab() const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ShaperBloxEditor)
 };

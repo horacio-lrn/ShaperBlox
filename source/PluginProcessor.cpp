@@ -3,52 +3,112 @@
 #include <cmath>
 #include <vector>
 
+namespace
+{
+    constexpr int scopeDecimation = 64; // una muestra de visualización cada 64 muestras de audio
+
+    // Mapeo logarítmico 20 Hz – 20 kHz.
+    inline double normToHz(double n) noexcept
+    {
+        return 20.0 * std::pow(1000.0, juce::jlimit(0.0, 1.0, n));
+    }
+
+    // Saturación / wavefolding según el tipo.
+    inline float shapeSample(float x, int type, float driveNorm) noexcept
+    {
+        switch (type)
+        {
+            case 0:  return std::tanh(x);                                           // Soft
+            case 1:  return juce::jlimit(-1.0f, 1.0f, x);                           // Hard clip
+            case 2:  return std::sin(juce::MathConstants<float>::halfPi * x);       // Wavefold
+            case 3:  return std::tanh(x + 0.25f) - std::tanh(0.25f);                // Saturate asimétrica
+            default: return std::tanh(x);
+        }
+    }
+}
+
 ShaperBloxProcessor::ShaperBloxProcessor()
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "STATE", createLayout())
 {
-    amountParam   = apvts.getRawParameterValue("amount");
-    offsetParam   = apvts.getRawParameterValue("offset");
-    phaseParam    = apvts.getRawParameterValue("phase");
-    mixParam      = apvts.getRawParameterValue("mix");
-    smoothParam   = apvts.getRawParameterValue("smooth");
-    rateParam     = apvts.getRawParameterValue("rate");
-    divisionParam = apvts.getRawParameterValue("division");
-    timeModeParam = apvts.getRawParameterValue("timeMode");
-    triggerParam  = apvts.getRawParameterValue("trigger");
-    thresholdParam = apvts.getRawParameterValue("threshold");
+    params.offset    = apvts.getRawParameterValue("offset");
+    params.phase     = apvts.getRawParameterValue("phase");
+    params.smooth    = apvts.getRawParameterValue("smooth");
+    params.rate      = apvts.getRawParameterValue("rate");
+    params.division  = apvts.getRawParameterValue("division");
+    params.timeMode  = apvts.getRawParameterValue("timeMode");
+    params.trigger   = apvts.getRawParameterValue("trigger");
+    params.threshold = apvts.getRawParameterValue("threshold");
+
+    params.volDepth = apvts.getRawParameterValue("amount");
+    params.volMix   = apvts.getRawParameterValue("mix");
+
+    params.filterType  = apvts.getRawParameterValue("filterType");
+    params.filterBase  = apvts.getRawParameterValue("filterBase");
+    params.filterDepth = apvts.getRawParameterValue("filterDepth");
+    params.filterRes   = apvts.getRawParameterValue("filterRes");
+    params.filterMix   = apvts.getRawParameterValue("filterMix");
+
+    params.driveType  = apvts.getRawParameterValue("driveType");
+    params.driveBase  = apvts.getRawParameterValue("driveBase");
+    params.driveDepth = apvts.getRawParameterValue("driveDepth");
+    params.driveMix   = apvts.getRawParameterValue("driveMix");
+
+    params.crushMode  = apvts.getRawParameterValue("crushMode");
+    params.crushBase  = apvts.getRawParameterValue("crushBase");
+    params.crushDepth = apvts.getRawParameterValue("crushDepth");
+    params.crushMix   = apvts.getRawParameterValue("crushMix");
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createLayout()
 {
+    using P = juce::AudioParameterFloat;
+    using C = juce::AudioParameterChoice;
+    using ID = juce::ParameterID;
+
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ "amount", 1 }, "Amount", 0.0f, 1.0f, 1.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ "offset", 1 }, "Offset", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ "phase", 1 }, "Phase", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ "mix", 1 }, "Mix", 0.0f, 1.0f, 1.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ "smooth", 1 }, "Smooth", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ "rate", 1 }, "Rate (Hz)",
+    // ---- Global / temporización ----
+    params.push_back(std::make_unique<P>(ID{ "offset", 1 }, "Offset", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<P>(ID{ "phase", 1 }, "Phase", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<P>(ID{ "smooth", 1 }, "Smooth", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<P>(ID{ "rate", 1 }, "Rate (Hz)",
         juce::NormalisableRange<float>(0.01f, 50.0f, 0.0f, 0.3f), 1.0f));
-    params.push_back(std::make_unique<juce::AudioParameterChoice>(
-        juce::ParameterID{ "division", 1 }, "Division",
+    params.push_back(std::make_unique<C>(ID{ "division", 1 }, "Division",
         juce::StringArray{ "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" }, 4));
-    params.push_back(std::make_unique<juce::AudioParameterChoice>(
-        juce::ParameterID{ "timeMode", 1 }, "Time Mode",
+    params.push_back(std::make_unique<C>(ID{ "timeMode", 1 }, "Time Mode",
         juce::StringArray{ "Hz", "Sync" }, 0));
-    params.push_back(std::make_unique<juce::AudioParameterChoice>(
-        juce::ParameterID{ "trigger", 1 }, "Trigger",
+    params.push_back(std::make_unique<C>(ID{ "trigger", 1 }, "Trigger",
         juce::StringArray{ "Free", "MIDI", "Audio" }, 0));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ "threshold", 1 }, "Threshold (dB)", -60.0f, 0.0f, -20.0f));
+    params.push_back(std::make_unique<P>(ID{ "threshold", 1 }, "Threshold (dB)", -60.0f, 0.0f, -20.0f));
+
+    // ---- Volume ----
+    params.push_back(std::make_unique<P>(ID{ "amount", 1 }, "Volume Depth", 0.0f, 1.0f, 1.0f));
+    params.push_back(std::make_unique<P>(ID{ "mix", 1 }, "Volume Mix", 0.0f, 1.0f, 1.0f));
+
+    // ---- Filter (bypass por defecto: mix = 0) ----
+    params.push_back(std::make_unique<C>(ID{ "filterType", 1 }, "Filter Type",
+        juce::StringArray{ "Low-pass", "High-pass", "Band-pass", "Notch" }, 0));
+    params.push_back(std::make_unique<P>(ID{ "filterBase", 1 }, "Cutoff Base", 0.0f, 1.0f, 1.0f));
+    params.push_back(std::make_unique<P>(ID{ "filterDepth", 1 }, "Cutoff Depth", 0.0f, 1.0f, 1.0f));
+    params.push_back(std::make_unique<P>(ID{ "filterRes", 1 }, "Resonance", 0.0f, 1.0f, 0.2f));
+    params.push_back(std::make_unique<P>(ID{ "filterMix", 1 }, "Filter Mix", 0.0f, 1.0f, 0.0f));
+
+    // ---- Drive (bypass por defecto) ----
+    params.push_back(std::make_unique<C>(ID{ "driveType", 1 }, "Drive Type",
+        juce::StringArray{ "Soft", "Hard clip", "Wavefold", "Saturate" }, 0));
+    params.push_back(std::make_unique<P>(ID{ "driveBase", 1 }, "Drive Base", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<P>(ID{ "driveDepth", 1 }, "Drive Depth", 0.0f, 1.0f, 1.0f));
+    params.push_back(std::make_unique<P>(ID{ "driveMix", 1 }, "Drive Mix", 0.0f, 1.0f, 0.0f));
+
+    // ---- Crush (bypass por defecto) ----
+    params.push_back(std::make_unique<C>(ID{ "crushMode", 1 }, "Crush Mode",
+        juce::StringArray{ "Bits", "Rate", "Both" }, 0));
+    params.push_back(std::make_unique<P>(ID{ "crushBase", 1 }, "Crush Base", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<P>(ID{ "crushDepth", 1 }, "Crush Depth", 0.0f, 1.0f, 1.0f));
+    params.push_back(std::make_unique<P>(ID{ "crushMix", 1 }, "Crush Mix", 0.0f, 1.0f, 0.0f));
 
     return { params.begin(), params.end() };
 }
@@ -62,10 +122,18 @@ double ShaperBloxProcessor::divisionToBeats(int index) noexcept
 void ShaperBloxProcessor::prepareToPlay(double newSampleRate, int)
 {
     sampleRate = newSampleRate;
-    phase = (double) phaseParam->load();
-    smoothedValue = 1.0;
+    phase = (double) params.phase->load();
+    smoothed.fill(1.0);
     inputEnv = 0.0f;
     audioAbove = false;
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        svfIc1[ch] = svfIc2[ch] = 0.0;
+        crushAcc[ch] = 0.0;
+        crushHeld[ch] = 0.0f;
+    }
+    scopeMaxVal = 0.0f;
+    scopeCount = 0;
 }
 
 bool ShaperBloxProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -79,19 +147,36 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     juce::ScopedNoDenormals noDenormals;
 
     const int numSamples = buffer.getNumSamples();
-    const int numChannels = buffer.getNumChannels();
+    const int numChannels = juce::jmin(2, buffer.getNumChannels());
 
-    // ---- Lectura de parámetros ----
-    const float amount    = amountParam->load();
-    const float mix       = mixParam->load();
-    const double offset   = offsetParam->load();
-    const double startPhase = phaseParam->load();
-    const float smooth    = smoothParam->load();
-    const int timeMode    = (int) timeModeParam->load();
-    const int trigger     = (int) triggerParam->load();
-    const double rate     = rateParam->load();
-    const double beatsPerCycle = divisionToBeats((int) divisionParam->load());
-    const float thresholdLin = juce::Decibels::decibelsToGain(thresholdParam->load());
+    // ---- Parámetros del bloque ----
+    const double offset     = params.offset->load();
+    const double startPhase = params.phase->load();
+    const float smooth      = params.smooth->load();
+    const int timeMode      = (int) params.timeMode->load();
+    const int trigger       = (int) params.trigger->load();
+    const double rate       = params.rate->load();
+    const double beatsPerCycle = divisionToBeats((int) params.division->load());
+    const float thresholdLin = juce::Decibels::decibelsToGain(params.threshold->load());
+
+    const float volDepth = params.volDepth->load();
+    const float volMix   = params.volMix->load();
+
+    const int filterType  = (int) params.filterType->load();
+    const float filterBase  = params.filterBase->load();
+    const float filterDepth = params.filterDepth->load();
+    const float filterRes   = params.filterRes->load();
+    const float filterMix   = params.filterMix->load();
+
+    const int driveType  = (int) params.driveType->load();
+    const float driveBase  = params.driveBase->load();
+    const float driveDepth = params.driveDepth->load();
+    const float driveMix   = params.driveMix->load();
+
+    const int crushMode  = (int) params.crushMode->load();
+    const float crushBase  = params.crushBase->load();
+    const float crushDepth = params.crushDepth->load();
+    const float crushMix   = params.crushMix->load();
 
     // ---- Tempo del host ----
     double bpm = 120.0;
@@ -101,27 +186,22 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     {
         if (auto pos = playHead->getPosition())
         {
-            if (auto b = pos->getBpm())   bpm = *b;
+            if (auto b = pos->getBpm()) bpm = *b;
             if (auto p = pos->getPpqPosition()) { ppq = *p; hasPpq = true; }
         }
     }
 
-    // Incremento de fase por muestra.
-    double phaseIncrement;
-    if (timeMode == TimeSync && bpm > 0.0)
-        phaseIncrement = bpm / (60.0 * beatsPerCycle * sampleRate);
-    else
-        phaseIncrement = rate / sampleRate;
+    double phaseIncrement = (timeMode == TimeSync && bpm > 0.0)
+        ? bpm / (60.0 * beatsPerCycle * sampleRate)
+        : rate / sampleRate;
 
-    // Sincronización al host: la fase sigue la posición de la canción sin deriva.
     if (timeMode == TimeSync && hasPpq && trigger == TriggerFree)
         phase = std::fmod(ppq / beatsPerCycle, 1.0);
 
-    // Suavizado de un polo (tiempo máximo 100 ms).
     const double tau = smooth * 0.1;
     const double smoothCoeff = tau > 0.0 ? std::exp(-1.0 / (tau * sampleRate)) : 0.0;
 
-    // ---- Eventos MIDI de note-on (muestra a muestra) ----
+    // ---- Note-on MIDI ----
     std::vector<int> onsets;
     if (trigger == TriggerMidi)
         for (const auto meta : midi)
@@ -129,8 +209,9 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 onsets.push_back(meta.samplePosition);
     size_t nextOnset = 0;
 
-    // Interruptor de fase por disparo.
-    auto retrigger = [&]() { phase = startPhase; };
+    // Parámetros del filtro precomputados para el bloque.
+    const float filterQ = 0.5f + filterRes * 19.5f;
+    const double k = 1.0 / (double) filterQ;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -139,22 +220,21 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         {
             while (nextOnset < onsets.size() && onsets[nextOnset] <= i)
             {
-                retrigger();
+                phase = startPhase;
                 ++nextOnset;
             }
         }
         else if (trigger == TriggerAudio)
         {
-            // Seguidor de envolvente de la entrada (canal 0 y 1 combinados).
             float level = 0.0f;
-            for (int ch = 0; ch < juce::jmin(2, numChannels); ++ch)
+            for (int ch = 0; ch < numChannels; ++ch)
                 level = juce::jmax(level, std::abs(buffer.getSample(ch, i)));
             inputEnv = juce::jmax(level, inputEnv * 0.9995f);
 
             if (!audioAbove && inputEnv > thresholdLin)
             {
                 audioAbove = true;
-                retrigger();
+                phase = startPhase;
             }
             else if (audioAbove && inputEnv < thresholdLin * 0.5f)
             {
@@ -162,16 +242,102 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             }
         }
 
-        // ---- Curva en tiempo real ----
+        // ---- Evaluación de las curvas (una vez por muestra) ----
         const double curvePhase = phase + offset;
-        const float target = volumeCurve.evaluate(curvePhase);
-        smoothedValue = smoothCoeff * smoothedValue + (1.0 - smoothCoeff) * target;
+        std::array<double, NumModules> target;
+        for (int m = 0; m < NumModules; ++m)
+            target[(size_t) m] = curves[(size_t) m].evaluate(curvePhase);
 
-        const float gain = (1.0f - amount) + amount * (float) smoothedValue;
-        const float finalGain = (1.0f - mix) + mix * gain;
+        for (int m = 0; m < NumModules; ++m)
+            smoothed[(size_t) m] = smoothCoeff * smoothed[(size_t) m] + (1.0 - smoothCoeff) * target[(size_t) m];
 
+        // Valores normalizados de cada módulo.
+        const float volGain = (float) ((1.0 - volDepth) + volDepth * smoothed[Volume]);
+        const float volFinal = (1.0f - volMix) + volMix * volGain;
+
+        const double filterNorm = (1.0 - filterDepth) * filterBase + filterDepth * smoothed[Filter];
+        const double fc = juce::jlimit(20.0, 0.45 * sampleRate, normToHz(filterNorm));
+        const double g = std::tan(juce::MathConstants<double>::pi * fc / sampleRate);
+        const double a1 = 1.0 / (1.0 + g * (g + k));
+        const double a2 = g * a1;
+        const double a3 = g * a2;
+
+        const double driveNorm = (1.0 - driveDepth) * driveBase + driveDepth * smoothed[Drive];
+        const float driveGain = (float) juce::Decibels::decibelsToGain(driveNorm * 40.0);
+        const float driveMakeup = 1.0f / (1.0f + 0.5f * (float) driveNorm);
+
+        const double crushNorm = (1.0 - crushDepth) * crushBase + crushDepth * smoothed[Crush];
+        const bool crushBits = crushMode == 0 || crushMode == 2;
+        const bool crushRate = crushMode == 1 || crushMode == 2;
+        const double crushBitsVal = crushBits ? 16.0 - 14.0 * crushNorm : 16.0;
+        const double crushHold = crushRate ? 1.0 + 39.0 * crushNorm : 1.0;
+        const double crushLevels = std::pow(2.0, crushBitsVal - 1.0);
+
+        // ---- Cadena de procesado por canal ----
+        float outL0 = 0.0f;
         for (int ch = 0; ch < numChannels; ++ch)
-            buffer.setSample(ch, i, buffer.getSample(ch, i) * finalGain);
+        {
+            float x = buffer.getSample(ch, i);
+
+            // 1) Volume
+            x *= volFinal;
+
+            // 2) Filter (SVF TPT de Zavalishin)
+            if (filterMix > 0.0f)
+            {
+                const double v3 = (double) x - svfIc2[ch];
+                const double v1 = a1 * svfIc1[ch] + a2 * v3;
+                const double v2 = svfIc2[ch] + a2 * svfIc1[ch] + a3 * v3;
+                svfIc1[ch] = 2.0 * v1 - svfIc1[ch];
+                svfIc2[ch] = 2.0 * v2 - svfIc2[ch];
+
+                const double low = v2;
+                const double band = v1;
+                const double high = (double) x - k * v1 - v2;
+                double y = 0.0;
+                switch (filterType)
+                {
+                    case 1: y = high; break;
+                    case 2: y = band; break;
+                    case 3: y = low + high; break;
+                    case 0:
+                    default: y = low; break;
+                }
+                x = (float) ((1.0f - filterMix) * x + filterMix * y);
+            }
+
+            // 3) Drive
+            if (driveMix > 0.0f && driveNorm > 1e-4)
+            {
+                const float wet = shapeSample(x * driveGain, driveType, (float) driveNorm) * driveMakeup;
+                x = (1.0f - driveMix) * x + driveMix * wet;
+            }
+
+            // 4) Crush
+            if (crushMix > 0.0f && crushNorm > 1e-4)
+            {
+                crushAcc[ch] += 1.0;
+                if (crushAcc[ch] >= crushHold)
+                {
+                    crushAcc[ch] -= crushHold;
+                    crushHeld[ch] = (float) (std::round(x * crushLevels) / crushLevels);
+                }
+                x = (1.0f - crushMix) * x + crushMix * crushHeld[ch];
+            }
+
+            buffer.setSample(ch, i, x);
+            if (ch == 0) outL0 = x;
+        }
+
+        // ---- Visualización: máximo con signo cada 64 muestras ----
+        if (std::abs(outL0) > std::abs(scopeMaxVal))
+            scopeMaxVal = outL0;
+        if (++scopeCount >= scopeDecimation)
+        {
+            scope.push(scopeMaxVal);
+            scopeMaxVal = 0.0f;
+            scopeCount = 0;
+        }
 
         // ---- Avance de fase ----
         phase += phaseIncrement;
@@ -187,7 +353,9 @@ juce::AudioProcessorEditor* ShaperBloxProcessor::createEditor()
 void ShaperBloxProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
-    state.setProperty("volumeCurve", volumeCurve.serialize(), nullptr);
+    for (int m = 0; m < NumModules; ++m)
+        state.setProperty("curve" + juce::String(m), curves[(size_t) m].serialize(), nullptr);
+
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml, destData);
 }
@@ -201,9 +369,12 @@ void ShaperBloxProcessor::setStateInformation(const void* data, int sizeInBytes)
     auto tree = juce::ValueTree::fromXml(*xml);
     apvts.replaceState(tree);
 
-    const auto curveText = tree.getProperty("volumeCurve").toString();
-    if (curveText.isNotEmpty())
-        volumeCurve.deserialize(curveText);
+    for (int m = 0; m < NumModules; ++m)
+    {
+        const auto text = tree.getProperty("curve" + juce::String(m)).toString();
+        if (text.isNotEmpty())
+            curves[(size_t) m].deserialize(text);
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

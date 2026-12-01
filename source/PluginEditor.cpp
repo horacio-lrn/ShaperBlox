@@ -2,20 +2,29 @@
 
 namespace
 {
-    const juce::Colour bgColour    { 0xff1c1c20 };
-    const juce::Colour gridColour  { 0xff2e2e35 };
-    const juce::Colour curveColour { 0xffffd94a };
-    const juce::Colour pointColour { 0xffffffff };
-    const juce::Colour handleColour{ 0xff8ab4ff };
-    const juce::Colour selColour   { 0xffff8a3d };
+    const juce::Colour bgColour     { 0xff1c1c20 };
+    const juce::Colour gridColour   { 0xff2e2e35 };
+    const juce::Colour curveColour  { 0xffffd94a };
+    const juce::Colour pointColour  { 0xffffffff };
+    const juce::Colour handleColour { 0xff8ab4ff };
+    const juce::Colour selColour    { 0xffff8a3d };
+    const juce::Colour scopeColour  { 0x60ffffff };
     constexpr float hitRadius = 9.0f;
+    constexpr int scopeWindow = 900; // entradas de visualización mostradas (~1 s a 44.1 kHz)
 }
 
 // ============================ CurveEditorComponent ============================
 
-CurveEditorComponent::CurveEditorComponent(ShapeCurve& c) : curveRef(c)
+CurveEditorComponent::CurveEditorComponent(ShapeCurve& c, const ShaperBloxProcessor::ScopeBuffer& s)
+    : curveRef(c), scopeRef(s)
 {
     setWantsKeyboardFocus(true);
+    startTimerHz(30);
+}
+
+CurveEditorComponent::~CurveEditorComponent()
+{
+    stopTimer();
 }
 
 juce::Rectangle<float> CurveEditorComponent::plotArea() const
@@ -53,8 +62,7 @@ int CurveEditorComponent::hitHandle(juce::Point<float> p) const
     {
         if (pts[i].type != ShapeCurve::SegmentType::Bezier)
             continue;
-        auto h = toLocal(pts[i].x + pts[i].cx1, pts[i].y + pts[i].cy1);
-        if (h.getDistanceFrom(p) < hitRadius)
+        if (toLocal(pts[i].x + pts[i].cx1, pts[i].y + pts[i].cy1).getDistanceFrom(p) < hitRadius)
             return (int) i;
     }
     return -1;
@@ -78,6 +86,32 @@ void CurveEditorComponent::drawAt(juce::Point<float> p)
     curveRef.setPointsLive(std::move(pts));
 }
 
+void CurveEditorComponent::paintScope(juce::Graphics& g) const
+{
+    // Señal de salida reciente, dibujada detrás de la curva.
+    auto area = plotArea();
+    const int write = scopeRef.write.load(std::memory_order_acquire);
+    const int size = (int) ShaperBloxProcessor::ScopeBuffer::kSize;
+    const int width = juce::jmax(2, (int) area.getWidth());
+    const float centreY = area.getCentreY();
+    const float halfH = area.getHeight() * 0.5f;
+
+    juce::Path wave;
+    for (int x = 0; x < width; ++x)
+    {
+        const int offset = (x * scopeWindow) / width;
+        int idx = (write - scopeWindow + offset) % size;
+        if (idx < 0) idx += size;
+        const float v = scopeRef.data[(size_t) idx].load(std::memory_order_relaxed);
+        const float py = centreY - juce::jlimit(-1.0f, 1.0f, v) * halfH;
+        const float px = area.getX() + (float) x;
+        if (x == 0) wave.startNewSubPath(px, py); else wave.lineTo(px, py);
+    }
+
+    g.setColour(scopeColour);
+    g.strokePath(wave, juce::PathStrokeType(1.0f));
+}
+
 void CurveEditorComponent::paint(juce::Graphics& g)
 {
     g.fillAll(bgColour);
@@ -90,7 +124,9 @@ void CurveEditorComponent::paint(juce::Graphics& g)
         g.drawHorizontalLine((int) (area.getY() + area.getHeight() * i / 4.0f), area.getX(), area.getRight());
     }
 
-    // Curva muestreada: lo que se dibuja es exactamente lo que evalúa el procesador.
+    paintScope(g);
+
+    // Curva muestreada: lo dibujado es exactamente lo que evalúa el procesador.
     juce::Path path;
     const int steps = juce::jmax(2, (int) area.getWidth());
     for (int i = 0; i <= steps; ++i)
@@ -102,17 +138,18 @@ void CurveEditorComponent::paint(juce::Graphics& g)
     g.setColour(curveColour);
     g.strokePath(path, juce::PathStrokeType(2.0f));
 
-    // Handles Bézier del punto seleccionado.
     const auto& pts = curveRef.getPoints();
-    if (selected >= 0 && selected + 1 < (int) pts.size() && pts[(size_t) selected].type == ShapeCurve::SegmentType::Bezier)
+
+    // Handles Bézier del punto seleccionado.
+    if (selected >= 0 && selected + 1 < (int) pts.size()
+        && pts[(size_t) selected].type == ShapeCurve::SegmentType::Bezier)
     {
         const auto& s = pts[(size_t) selected];
         const auto& n = pts[(size_t) selected + 1];
-        auto origin = toLocal(s.x, s.y);
         auto handleOut = toLocal(s.x + s.cx1, s.y + s.cy1);
         auto handleIn = toLocal(n.x + n.cx2, n.y + n.cy2);
         g.setColour(handleColour.withAlpha(0.6f));
-        g.drawLine({ origin, handleOut }, 1.0f);
+        g.drawLine({ toLocal(s.x, s.y), handleOut }, 1.0f);
         g.drawLine({ toLocal(n.x, n.y), handleIn }, 1.0f);
         g.fillEllipse(handleOut.x - 4.0f, handleOut.y - 4.0f, 8.0f, 8.0f);
         g.fillEllipse(handleIn.x - 4.0f, handleIn.y - 4.0f, 8.0f, 8.0f);
@@ -156,7 +193,6 @@ void CurveEditorComponent::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
-    // Handle Bézier antes que el punto.
     if (const int h = hitHandle(e.position); h >= 0)
     {
         curveRef.snapshot();
@@ -169,12 +205,6 @@ void CurveEditorComponent::mouseDown(const juce::MouseEvent& e)
     if (const int idx = hitPoint(e.position); idx >= 0)
     {
         selected = idx;
-        if (e.getNumberOfClicks() == 2)
-        {
-            // Doble clic sobre un punto: no hace nada extra por ahora.
-            repaint();
-            return;
-        }
         curveRef.snapshot();
         dragMode = Drag::Point;
         dragIndex = idx;
@@ -182,19 +212,17 @@ void CurveEditorComponent::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
-    // Doble clic en vacío: añade un punto.
     if (e.getNumberOfClicks() == 2)
     {
         curveRef.snapshot();
         drawAt(e.position);
         selected = hitPoint(e.position);
-        repaint();
     }
     else
     {
         selected = -1;
-        repaint();
     }
+    repaint();
 }
 
 void CurveEditorComponent::mouseDrag(const juce::MouseEvent& e)
@@ -238,25 +266,23 @@ void CurveEditorComponent::mouseUp(const juce::MouseEvent&)
     dragIndex = -1;
 }
 
-// ============================ ShaperBloxEditor ============================
+// ============================ ModuleTab ============================
 
-ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
-    : AudioProcessorEditor(&p), processor(p), curveEditor(p.volumeCurve)
+ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::String& name,
+                     const std::vector<Control>& controls)
+    : processor(p), curveRef(curve), curveEditor(curve, p.scope)
 {
-    setSize(820, 600);
-    setWantsKeyboardFocus(true);
-
+    juce::ignoreUnused(name);
     addAndMakeVisible(curveEditor);
 
-    // ---- Barra superior ----
     for (auto* b : { &undoButton, &redoButton, &copyButton, &pasteButton, &randomButton, &selectButton, &drawButton })
         addAndMakeVisible(*b);
 
-    undoButton.onClick = [this] { doUndo(); };
-    redoButton.onClick = [this] { doRedo(); };
-    copyButton.onClick = [this] { doCopy(); };
-    pasteButton.onClick = [this] { doPaste(); };
-    randomButton.onClick = [this] { doRandom(); };
+    undoButton.onClick = [this] { undo(); };
+    redoButton.onClick = [this] { redo(); };
+    copyButton.onClick = [this] { copy(); };
+    pasteButton.onClick = [this] { paste(); };
+    randomButton.onClick = [this] { randomize(); };
 
     selectButton.setClickingTogglesState(true);
     drawButton.setClickingTogglesState(true);
@@ -271,7 +297,7 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     presetBox.setSelectedId(1, juce::dontSendNotification);
     presetBox.onChange = [this]
     {
-        processor.volumeCurve.loadPreset(presetBox.getSelectedId() - 1); // guarda historial internamente
+        curveRef.loadPreset(presetBox.getSelectedId() - 1); // guarda historial internamente
         curveEditor.repaint();
     };
     addAndMakeVisible(presetBox);
@@ -282,80 +308,73 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     segmentBox.setTextWhenNothingSelected("Segment");
     segmentBox.onChange = [this]
     {
-        const auto type = (ShapeCurve::SegmentType) (segmentBox.getSelectedId() - 1);
-        curveEditor.setSelectedSegmentType(type);
+        curveEditor.setSelectedSegmentType((ShapeCurve::SegmentType) (segmentBox.getSelectedId() - 1));
     };
     addAndMakeVisible(segmentBox);
 
-    // ---- Controles con adjuntos a APVTS ----
-    auto makeSlider = [this](juce::Slider& s, juce::Label& l, const juce::String& name)
+    // Controles propios del módulo.
+    for (const auto& c : controls)
     {
-        s.setSliderStyle(juce::Slider::LinearHorizontal);
-        s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 62, 18);
-        addAndMakeVisible(s);
-        l.setText(name, juce::dontSendNotification);
-        l.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
-        addAndMakeVisible(l);
-    };
-    auto makeCombo = [this](juce::ComboBox& c, juce::Label& l, const juce::String& name)
-    {
-        addAndMakeVisible(c);
-        l.setText(name, juce::dontSendNotification);
-        l.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
-        addAndMakeVisible(l);
-    };
+        Row row;
+        row.label = std::make_unique<juce::Label>();
+        row.label->setText(c.label, juce::dontSendNotification);
+        row.label->setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+        addAndMakeVisible(*row.label);
 
-    makeSlider(amountSlider, amountLabel, "Amount");
-    makeSlider(offsetSlider, offsetLabel, "Offset");
-    makeSlider(phaseSlider, phaseLabel, "Phase");
-    makeSlider(mixSlider, mixLabel, "Mix");
-    makeSlider(smoothSlider, smoothLabel, "Smooth");
-    makeSlider(rateSlider, rateLabel, "Rate (Hz)");
-    makeSlider(thresholdSlider, thresholdLabel, "Threshold");
-
-    makeCombo(timeModeBox, timeModeLabel, "Time");
-    makeCombo(divisionBox, divisionLabel, "Division");
-    makeCombo(triggerBox, triggerLabel, "Trigger");
-
-    timeModeBox.addItem("Hz", 1);
-    timeModeBox.addItem("Sync BPM", 2);
-    divisionBox.addItemList({ "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" }, 1);
-    triggerBox.addItem("Free", 1);
-    triggerBox.addItem("MIDI", 2);
-    triggerBox.addItem("Audio", 3);
-
-    amountAtt    = std::make_unique<SliderAtt>(processor.apvts, "amount", amountSlider);
-    offsetAtt    = std::make_unique<SliderAtt>(processor.apvts, "offset", offsetSlider);
-    phaseAtt     = std::make_unique<SliderAtt>(processor.apvts, "phase", phaseSlider);
-    mixAtt       = std::make_unique<SliderAtt>(processor.apvts, "mix", mixSlider);
-    smoothAtt    = std::make_unique<SliderAtt>(processor.apvts, "smooth", smoothSlider);
-    rateAtt      = std::make_unique<SliderAtt>(processor.apvts, "rate", rateSlider);
-    thresholdAtt = std::make_unique<SliderAtt>(processor.apvts, "threshold", thresholdSlider);
-    timeModeAtt  = std::make_unique<ComboAtt>(processor.apvts, "timeMode", timeModeBox);
-    divisionAtt  = std::make_unique<ComboAtt>(processor.apvts, "division", divisionBox);
-    triggerAtt   = std::make_unique<ComboAtt>(processor.apvts, "trigger", triggerBox);
+        if (c.isCombo)
+        {
+            row.combo = std::make_unique<juce::ComboBox>();
+            row.combo->addItemList(c.comboItems, 1);
+            addAndMakeVisible(*row.combo);
+            row.comboAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+                processor.apvts, c.paramId, *row.combo);
+        }
+        else
+        {
+            row.slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+            row.slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 62, 18);
+            addAndMakeVisible(*row.slider);
+            row.sliderAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+                processor.apvts, c.paramId, *row.slider);
+        }
+        rows.push_back(std::move(row));
+    }
 }
 
-ShaperBloxEditor::~ShaperBloxEditor() = default;
-
-void ShaperBloxEditor::paint(juce::Graphics& g)
+void ModuleTab::undo()
 {
-    g.fillAll(juce::Colour(0xff141416));
-    g.setColour(juce::Colour(0xffffd94a));
-    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
-    g.drawText("ShaperBlox", 12, 6, 200, 26, juce::Justification::left);
-    g.setColour(juce::Colours::grey);
-    g.setFont(juce::FontOptions(12.0f));
-    g.drawText("VolumeShaper", 12, 30, 200, 16, juce::Justification::left);
+    if (curveRef.undo()) curveEditor.repaint();
 }
 
-void ShaperBloxEditor::resized()
+void ModuleTab::redo()
 {
-    auto area = getLocalBounds().reduced(12);
-    area.removeFromTop(26);
+    if (curveRef.redo()) curveEditor.repaint();
+}
 
-    // Barra superior: herramientas de curva.
-    auto top = area.removeFromTop(28);
+void ModuleTab::copy()
+{
+    juce::SystemClipboard::copyTextToClipboard(curveRef.serialize());
+}
+
+void ModuleTab::paste()
+{
+    if (curveRef.deserialize(juce::SystemClipboard::getTextFromClipboard()))
+        curveEditor.repaint();
+}
+
+void ModuleTab::randomize()
+{
+    juce::Random rng;
+    curveRef.randomize(rng);
+    curveEditor.repaint();
+}
+
+void ModuleTab::resized()
+{
+    auto area = getLocalBounds().reduced(10);
+
+    // Barra de herramientas de la curva.
+    auto top = area.removeFromTop(30);
     auto place = [&top](juce::Component& c, int w) { c.setBounds(top.removeFromLeft(w).reduced(2)); };
     place(undoButton, 60);
     place(redoButton, 60);
@@ -368,77 +387,156 @@ void ShaperBloxEditor::resized()
     place(presetBox, 130);
     place(segmentBox, 100);
 
-    // Lienzo de la curva.
-    curveEditor.setBounds(area.removeFromTop(300).reduced(0, 4));
+    // Lienzo.
+    curveEditor.setBounds(area.removeFromTop(280).reduced(0, 4));
 
-    // Filas de controles.
-    auto row1 = area.removeFromTop(30);
-    const int w1 = row1.getWidth() / 4;
-    auto cell = [](juce::Rectangle<int> r, juce::Label& l, juce::Component& c)
+    // Controles del módulo: dos por fila.
+    const int perRow = 2;
+    for (size_t i = 0; i < rows.size(); i += perRow)
     {
-        l.setBounds(r.removeFromLeft(78));
-        c.setBounds(r);
+        auto row = area.removeFromTop(30);
+        for (size_t j = 0; j < (size_t) perRow && i + j < rows.size(); ++j)
+        {
+            auto cell = row.removeFromLeft(row.getWidth() / (perRow - (int) j));
+            auto& r = rows[i + j];
+            r.label->setBounds(cell.removeFromLeft(90));
+            if (r.slider) r.slider->setBounds(cell.reduced(4, 2));
+            if (r.combo)  r.combo->setBounds(cell.reduced(4, 2));
+        }
+    }
+}
+
+// ============================ ShaperBloxEditor ============================
+
+ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
+    : AudioProcessorEditor(&p), processor(p)
+{
+    setSize(860, 760);
+    setWantsKeyboardFocus(true);
+
+    // ---- Temporización global ----
+    auto addSlider = [this](juce::Slider& s, juce::Label& l, const juce::String& name)
+    {
+        s.setSliderStyle(juce::Slider::LinearHorizontal);
+        s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 62, 18);
+        addAndMakeVisible(s);
+        l.setText(name, juce::dontSendNotification);
+        l.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+        addAndMakeVisible(l);
     };
-    cell(row1.removeFromLeft(w1), amountLabel, amountSlider);
-    cell(row1.removeFromLeft(w1), offsetLabel, offsetSlider);
-    cell(row1.removeFromLeft(w1), phaseLabel, phaseSlider);
-    cell(row1, mixLabel, mixSlider);
+    auto addCombo = [this](juce::ComboBox& c, juce::Label& l, const juce::String& name)
+    {
+        addAndMakeVisible(c);
+        l.setText(name, juce::dontSendNotification);
+        l.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+        addAndMakeVisible(l);
+    };
 
-    auto row2 = area.removeFromTop(30);
-    const int w2 = row2.getWidth() / 4;
-    cell(row2.removeFromLeft(w2), smoothLabel, smoothSlider);
-    cell(row2.removeFromLeft(w2), rateLabel, rateSlider);
-    cell(row2.removeFromLeft(w2), thresholdLabel, thresholdSlider);
-    // Modo de tiempo
-    auto timeCell = row2;
-    timeModeLabel.setBounds(timeCell.removeFromLeft(78));
-    timeModeBox.setBounds(timeCell.removeFromLeft(110));
+    addSlider(rateSlider, rateLabel, "Rate (Hz)");
+    addSlider(thresholdSlider, thresholdLabel, "Threshold");
+    addSlider(offsetSlider, offsetLabel, "Offset");
+    addSlider(phaseSlider, phaseLabel, "Phase");
+    addSlider(smoothSlider, smoothLabel, "Smooth");
+    addCombo(timeModeBox, timeModeLabel, "Time");
+    addCombo(divisionBox, divisionLabel, "Division");
+    addCombo(triggerBox, triggerLabel, "Trigger");
 
-    auto row3 = area.removeFromTop(30);
-    divisionLabel.setBounds(row3.removeFromLeft(78));
-    divisionBox.setBounds(row3.removeFromLeft(130));
-    triggerLabel.setBounds(row3.removeFromLeft(78).translated(20, 0));
-    triggerBox.setBounds(row3.removeFromLeft(130));
+    timeModeBox.addItem("Hz", 1);
+    timeModeBox.addItem("Sync BPM", 2);
+    divisionBox.addItemList({ "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" }, 1);
+    triggerBox.addItem("Free", 1);
+    triggerBox.addItem("MIDI", 2);
+    triggerBox.addItem("Audio", 3);
+
+    rateAtt      = std::make_unique<SliderAtt>(processor.apvts, "rate", rateSlider);
+    thresholdAtt = std::make_unique<SliderAtt>(processor.apvts, "threshold", thresholdSlider);
+    offsetAtt    = std::make_unique<SliderAtt>(processor.apvts, "offset", offsetSlider);
+    phaseAtt     = std::make_unique<SliderAtt>(processor.apvts, "phase", phaseSlider);
+    smoothAtt    = std::make_unique<SliderAtt>(processor.apvts, "smooth", smoothSlider);
+    timeModeAtt  = std::make_unique<ComboAtt>(processor.apvts, "timeMode", timeModeBox);
+    divisionAtt  = std::make_unique<ComboAtt>(processor.apvts, "division", divisionBox);
+    triggerAtt   = std::make_unique<ComboAtt>(processor.apvts, "trigger", triggerBox);
+
+    // ---- Pestañas por módulo ----
+    using Ctl = ModuleTab::Control;
+    auto slider = [](juce::String label, juce::String id) { return Ctl { label, id, false, {} }; };
+    auto combo = [](juce::String label, juce::String id, juce::StringArray items)
+    {
+        return Ctl { label, id, true, items };
+    };
+
+    tabs.addTab("Volume", juce::Colour(0xffffd94a), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Volume], "Volume",
+        { slider("Depth", "amount"), slider("Mix", "mix") }), true);
+
+    tabs.addTab("Filter", juce::Colour(0xff6fb6ff), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Filter], "Filter",
+        { combo("Type", "filterType", { "Low-pass", "High-pass", "Band-pass", "Notch" }),
+          slider("Cutoff base", "filterBase"), slider("Cutoff depth", "filterDepth"),
+          slider("Resonance", "filterRes"), slider("Mix", "filterMix") }), true);
+
+    tabs.addTab("Drive", juce::Colour(0xffe0604c), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Drive], "Drive",
+        { combo("Type", "driveType", { "Soft", "Hard clip", "Wavefold", "Saturate" }),
+          slider("Base", "driveBase"), slider("Depth", "driveDepth"), slider("Mix", "driveMix") }), true);
+
+    tabs.addTab("Crush", juce::Colour(0xff8a7cff), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Crush], "Crush",
+        { combo("Mode", "crushMode", { "Bits", "Rate", "Both" }),
+          slider("Base", "crushBase"), slider("Depth", "crushDepth"), slider("Mix", "crushMix") }), true);
+
+    addAndMakeVisible(tabs);
 }
 
-void ShaperBloxEditor::doUndo()
+void ShaperBloxEditor::paint(juce::Graphics& g)
 {
-    if (processor.volumeCurve.undo()) curveEditor.repaint();
+    g.fillAll(juce::Colour(0xff141416));
+    g.setColour(juce::Colour(0xffffd94a));
+    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+    g.drawText("ShaperBlox", 12, 6, 200, 26, juce::Justification::left);
+    g.setColour(juce::Colours::grey);
+    g.setFont(juce::FontOptions(12.0f));
+    g.drawText("Modulación gráfica", 12, 30, 300, 16, juce::Justification::left);
 }
 
-void ShaperBloxEditor::doRedo()
+void ShaperBloxEditor::resized()
 {
-    if (processor.volumeCurve.redo()) curveEditor.repaint();
+    auto area = getLocalBounds().reduced(12);
+    area.removeFromTop(40);
+
+    // Temporización: dos filas.
+    auto r1 = area.removeFromTop(30);
+    auto place = [](juce::Rectangle<int>& r, juce::Component& c, int w) { c.setBounds(r.removeFromLeft(w).reduced(4, 2)); };
+    place(r1, timeModeBox, 140);
+    place(r1, divisionBox, 140);
+    place(r1, triggerBox, 140);
+    place(r1, rateSlider, 220);
+    place(r1, thresholdSlider, 200);
+
+    auto r2 = area.removeFromTop(30);
+    place(r2, offsetSlider, 260);
+    place(r2, phaseSlider, 260);
+    place(r2, smoothSlider, 300);
+
+    area.removeFromTop(6);
+    tabs.setBounds(area);
 }
 
-void ShaperBloxEditor::doCopy()
+ModuleTab* ShaperBloxEditor::activeTab() const
 {
-    juce::SystemClipboard::copyTextToClipboard(processor.volumeCurve.serialize());
-}
-
-void ShaperBloxEditor::doPaste()
-{
-    if (processor.volumeCurve.deserialize(juce::SystemClipboard::getTextFromClipboard()))
-        curveEditor.repaint();
-}
-
-void ShaperBloxEditor::doRandom()
-{
-    juce::Random rng;
-    processor.volumeCurve.randomize(rng);
-    curveEditor.repaint();
+    return dynamic_cast<ModuleTab*>(tabs.getCurrentContentComponent());
 }
 
 bool ShaperBloxEditor::keyPressed(const juce::KeyPress& key)
 {
+    auto* tab = activeTab();
+    if (tab == nullptr)
+        return false;
+
     const auto mods = key.getModifiers();
-    if (mods.isCommandDown())
-    {
-        if (key.getTextCharacter() == 'z' && !mods.isShiftDown()) { doUndo(); return true; }
-        if (key.getTextCharacter() == 'z' && mods.isShiftDown())  { doRedo(); return true; }
-        if (key.getTextCharacter() == 'y')                          { doRedo(); return true; }
-        if (key.getTextCharacter() == 'c')                          { doCopy(); return true; }
-        if (key.getTextCharacter() == 'v')                          { doPaste(); return true; }
-    }
+    if (!mods.isCommandDown())
+        return false;
+
+    const auto c = key.getTextCharacter();
+    if (c == 'z' && !mods.isShiftDown()) { tab->undo(); return true; }
+    if ((c == 'z' && mods.isShiftDown()) || c == 'y') { tab->redo(); return true; }
+    if (c == 'c') { tab->copy(); return true; }
+    if (c == 'v') { tab->paste(); return true; }
     return false;
 }

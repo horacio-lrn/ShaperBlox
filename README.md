@@ -12,8 +12,19 @@ Plugin VST3 de modulación gráfica por curvas para Windows y macOS (inspirado e
 - Temporización: modo Hz libre o sincronizado con el BPM del host (divisiones de 1/16 a 4 compases).
 - Disparo: libre, por MIDI (note-on) o por audio (umbral en dB sobre la entrada).
 - **VolumeShaper**: la curva controla la ganancia real del audio.
+- Visualización de la señal de salida detrás de cada curva.
 
-Pendiente: los demás módulos (Filter, Drive, Crush, Pitch, Liquid, Time, Noise, Reverb, Pan, Width).
+## Estado: Fase 2 (en curso)
+
+Cadena de procesado: Volume → Filter → Drive → Crush. Cada módulo tiene su propia curva.
+
+- **FilterShaper:** low-pass, high-pass, band-pass y notch con resonancia (SVF TPT). La curva modula la frecuencia de corte en escala logarítmica de 20 Hz a 20 kHz.
+- **DriveShaper:** soft, hard clip, wavefold y saturación asimétrica, con la curva controlando la cantidad de drive (0 a 40 dB).
+- **CrushShaper:** reducción de bits, de sample rate, o ambos, con la curva controlando la profundidad.
+
+Parámetros de cada módulo: `Base` (valor fijo), `Depth` (cuánto de la curva se aplica, mezclando entre Base y la curva) y `Mix` (dry/wet). Los módulos Filter, Drive y Crush empiezan en bypass (Mix = 0).
+
+Pendiente: Pitch, Liquid, Time, Noise, Reverb, Pan y Width.
 
 ## Compilación
 
