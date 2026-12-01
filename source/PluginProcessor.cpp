@@ -125,6 +125,7 @@ ShaperBloxProcessor::ShaperBloxProcessor()
         e.amt  = apvts.getRawParameterValue(p + "EAmt");
         e.mode = apvts.getRawParameterValue(p + "EMode");
         e.on   = apvts.getRawParameterValue(p + "On");
+        e.added = apvts.getRawParameterValue(p + "Added");
     }
 }
 
@@ -224,6 +225,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
     for (int m = 0; m < NumModules; ++m)
     {
         const auto p = envPrefix(m);
+        list.push_back(std::make_unique<juce::AudioParameterBool>(ID{ p + "Added", 1 }, "Added", false));
         list.push_back(std::make_unique<juce::AudioParameterBool>(ID{ p + "On", 1 }, "Enabled", true));
         list.push_back(std::make_unique<C>(ID{ p + "EMode", 1 }, "Env Mode",
             juce::StringArray{ "Off", "Follow", "Duck" }, 0));
@@ -307,7 +309,11 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
 
     const int numSamples = buffer.getNumSamples();
     const int numChannels = juce::jmin(2, buffer.getNumChannels());
-    auto onFlag = [this](int m) { return envParams[(size_t) m].on->load() > 0.5f ? 1.0f : 0.0f; };
+    auto onFlag = [this](int m)
+    {
+        const auto& e = envParams[(size_t) m];
+        return (e.on->load() > 0.5f && e.added->load() > 0.5f) ? 1.0f : 0.0f;
+    };
 
     // ---- Parámetros del bloque ----
     const double offset     = params.offset->load();

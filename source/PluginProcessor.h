@@ -62,6 +62,17 @@ public:
     // Carga de CPU del último bloque (0 = nada, 1 = todo el presupuesto del bloque).
     float getCpuLoad() const noexcept { return cpuLoad.load(); }
 
+    // Rack: cada efecto puede estar añadido una sola vez.
+    bool isEffectAdded(int module)
+    {
+        return apvts.getRawParameterValue(envPrefix(module) + "Added")->load() > 0.5f;
+    }
+    void setEffectAdded(int module, bool added)
+    {
+        if (auto* param = apvts.getParameter(envPrefix(module) + "Added"))
+            param->setValueNotifyingHost(added ? 1.0f : 0.0f);
+    }
+
     // Prefijo de los parámetros del seguidor de envolvente de cada módulo ("vol", "flt", ...).
     static juce::String envPrefix(int module);
 
@@ -161,6 +172,7 @@ private:
         std::atomic<float>* amt = nullptr;
         std::atomic<float>* mode = nullptr;   // 0 Off, 1 Follow, 2 Duck
         std::atomic<float>* on = nullptr;     // módulo activado
+        std::atomic<float>* added = nullptr;  // efecto añadido al rack
     };
     struct EnvBlock
     {

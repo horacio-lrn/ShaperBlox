@@ -102,6 +102,12 @@ public:
     void savePreset();
     void loadPreset();
 
+    // Rack: pestañas solo para los efectos añadidos.
+    void syncTabs();
+    void showAddMenu();
+    void removeCurrentEffect();
+    std::unique_ptr<ModuleTab> createModuleTab(int m);
+
     void paint(juce::Graphics&) override;
     void resized() override;
     bool keyPressed(const juce::KeyPress&) override;
@@ -134,6 +140,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> compOnAtt;
     std::unique_ptr<juce::FileChooser> chooser;
 
+    juce::TextButton addButton { "+ Add effect" }, removeButton { "Remove effect" };
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
 
     ModuleTab* activeTab() const;

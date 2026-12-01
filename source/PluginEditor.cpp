@@ -514,56 +514,125 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
 
     startTimerHz(4);
 
-    // ---- Pestañas por módulo ----
-    using Ctl = ModuleTab::Control;
-    auto slider = [](juce::String label, juce::String id) { return Ctl { label, id, false, {} }; };
-    auto combo = [](juce::String label, juce::String id, juce::StringArray items)
-    {
-        return Ctl { label, id, true, items };
-    };
-
-    tabs.addTab("Volume", juce::Colour(0xffffd94a), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Volume], "Volume",
-        { slider("Depth", "amount"), slider("Mix", "mix") }), true);
-
-    tabs.addTab("Filter", juce::Colour(0xff6fb6ff), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Filter], "Filter",
-        { combo("Type", "filterType", { "Low-pass", "High-pass", "Band-pass", "Notch" }),
-          slider("Cutoff base", "filterBase"), slider("Cutoff depth", "filterDepth"),
-          slider("Resonance", "filterRes"), slider("Mix", "filterMix") }), true);
-
-    tabs.addTab("Drive", juce::Colour(0xffe0604c), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Drive], "Drive",
-        { combo("Type", "driveType", { "Soft", "Hard clip", "Wavefold", "Saturate" }),
-          slider("Base", "driveBase"), slider("Depth", "driveDepth"), slider("Mix", "driveMix") }), true);
-
-    tabs.addTab("Crush", juce::Colour(0xff8a7cff), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Crush], "Crush",
-        { combo("Mode", "crushMode", { "Bits", "Rate", "Both" }),
-          slider("Base", "crushBase"), slider("Depth", "crushDepth"), slider("Mix", "crushMix") }), true);
-
-    tabs.addTab("Pitch", juce::Colour(0xffc76bff), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Pitch], "Pitch",
-        { slider("Base (0.5 = 0 st)", "pitchBase"), slider("Depth", "pitchDepth"), slider("Mix", "pitchMix") }), true);
-
-    tabs.addTab("Reverb", juce::Colour(0xff5fd38a), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Reverb], "Reverb",
-        { slider("Decay base", "revBase"), slider("Decay depth", "revDepth"), slider("Mix", "revMix") }), true);
-
-    tabs.addTab("Pan", juce::Colour(0xffffa94d), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Pan], "Pan",
-        { slider("Base (0.5 = centro)", "panBase"), slider("Depth", "panDepth"),
-          slider("Haas amount", "panHaas"), slider("Mix", "panMix") }), true);
-
-    tabs.addTab("Width", juce::Colour(0xff4dd0e1), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Width], "Width",
-        { slider("Base (0.5 = 1x)", "widthBase"), slider("Depth", "widthDepth"), slider("Mix", "widthMix") }), true);
-
-    tabs.addTab("Liquid", juce::Colour(0xff4fc3f7), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::LiquidShaper], "Liquid",
-        { combo("Type", "liqType", { "Phaser", "Flanger" }), slider("Base", "liqBase"),
-          slider("Depth", "liqDepth"), slider("Feedback", "liqFeedback"), slider("Mix", "liqMix") }), true);
-
-    tabs.addTab("Time", juce::Colour(0xffb0bec5), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::TimeShaper], "Time",
-        { combo("Mode", "tmMode", { "Stutter", "Reverse", "Tape-stop", "Scratch", "Half-time" }),
-          slider("Base", "tmBase"), slider("Depth", "tmDepth"), slider("Slice", "tmSlice"), slider("Mix", "tmMix") }), true);
-
-    tabs.addTab("Noise", juce::Colour(0xffa1887f), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::NoiseShaper], "Noise",
-        { combo("Type", "nzType", { "White", "Pink", "Vinyl", "Hiss" }), slider("Base", "nzBase"),
-          slider("Depth", "nzDepth"), slider("Amount", "nzMix") }), true);
+    // Pestañas del rack: solo existen los efectos añadidos.
+    addButton.onClick = [this] { showAddMenu(); };
+    removeButton.onClick = [this] { removeCurrentEffect(); };
+    addAndMakeVisible(addButton);
+    addAndMakeVisible(removeButton);
+    syncTabs();
 
     addAndMakeVisible(tabs);
+}
+
+namespace
+{
+    const char* const kEffectNames[] = { "Volume", "Filter", "Drive", "Crush", "Pitch", "Reverb",
+                                         "Pan", "Width", "Liquid", "Time", "Noise" };
+    const juce::uint32 kEffectColours[] = { 0xffffd94a, 0xff6fb6ff, 0xffe0604c, 0xff8a7cff, 0xffc76bff,
+                                            0xff5fd38a, 0xffffa94d, 0xff4dd0e1, 0xff4fc3f7, 0xffb0bec5, 0xffa1887f };
+}
+
+std::unique_ptr<ModuleTab> ShaperBloxEditor::createModuleTab(int m)
+{
+    using Ctl = ModuleTab::Control;
+    auto slider = [](juce::String label, juce::String id) { return Ctl { label, id, false, {} }; };
+    auto combo = [](juce::String label, juce::String id, juce::StringArray items) { return Ctl { label, id, true, items }; };
+
+    std::vector<Ctl> c;
+    switch (m)
+    {
+        case ShaperBloxProcessor::Volume:
+            c = { slider("Depth", "amount"), slider("Mix", "mix") }; break;
+        case ShaperBloxProcessor::Filter:
+            c = { combo("Type", "filterType", { "Low-pass", "High-pass", "Band-pass", "Notch" }),
+                  slider("Cutoff base", "filterBase"), slider("Cutoff depth", "filterDepth"),
+                  slider("Resonance", "filterRes"), slider("Mix", "filterMix") }; break;
+        case ShaperBloxProcessor::Drive:
+            c = { combo("Type", "driveType", { "Soft", "Hard clip", "Wavefold", "Saturate" }),
+                  slider("Base", "driveBase"), slider("Depth", "driveDepth"), slider("Mix", "driveMix") }; break;
+        case ShaperBloxProcessor::Crush:
+            c = { combo("Mode", "crushMode", { "Bits", "Rate", "Both" }),
+                  slider("Base", "crushBase"), slider("Depth", "crushDepth"), slider("Mix", "crushMix") }; break;
+        case ShaperBloxProcessor::Pitch:
+            c = { slider("Base (0.5 = 0 st)", "pitchBase"), slider("Depth", "pitchDepth"), slider("Mix", "pitchMix") }; break;
+        case ShaperBloxProcessor::Reverb:
+            c = { slider("Decay base", "revBase"), slider("Decay depth", "revDepth"), slider("Mix", "revMix") }; break;
+        case ShaperBloxProcessor::Pan:
+            c = { slider("Base (0.5 = centro)", "panBase"), slider("Depth", "panDepth"),
+                  slider("Haas amount", "panHaas"), slider("Mix", "panMix") }; break;
+        case ShaperBloxProcessor::Width:
+            c = { slider("Base (0.5 = 1x)", "widthBase"), slider("Depth", "widthDepth"), slider("Mix", "widthMix") }; break;
+        case ShaperBloxProcessor::LiquidShaper:
+            c = { combo("Type", "liqType", { "Phaser", "Flanger" }), slider("Base", "liqBase"),
+                  slider("Depth", "liqDepth"), slider("Feedback", "liqFeedback"), slider("Mix", "liqMix") }; break;
+        case ShaperBloxProcessor::TimeShaper:
+            c = { combo("Mode", "tmMode", { "Stutter", "Reverse", "Tape-stop", "Scratch", "Half-time" }),
+                  slider("Base", "tmBase"), slider("Depth", "tmDepth"), slider("Slice", "tmSlice"), slider("Mix", "tmMix") }; break;
+        case ShaperBloxProcessor::NoiseShaper:
+            c = { combo("Type", "nzType", { "White", "Pink", "Vinyl", "Hiss" }), slider("Base", "nzBase"),
+                  slider("Depth", "nzDepth"), slider("Amount", "nzMix") }; break;
+        default: break;
+    }
+
+    return std::make_unique<ModuleTab>(processor, processor.curves[(size_t) m], kEffectNames[m], c);
+}
+
+void ShaperBloxEditor::syncTabs()
+{
+    for (int m = 0; m < (int) ShaperBloxProcessor::NumModules; ++m)
+    {
+        const bool wanted = processor.isEffectAdded(m);
+        const int index = tabs.getTabNames().indexOf(kEffectNames[m]);
+
+        if (wanted && index < 0)
+            tabs.addTab(kEffectNames[m], juce::Colour(kEffectColours[m]), createModuleTab(m).release(), true);
+        else if (!wanted && index >= 0)
+            tabs.removeTab(index);
+    }
+}
+
+void ShaperBloxEditor::showAddMenu()
+{
+    juce::PopupMenu menu;
+    for (int m = 0; m < (int) ShaperBloxProcessor::NumModules; ++m)
+        if (! processor.isEffectAdded(m))
+            menu.addItem(m + 1, kEffectNames[m]);
+
+    if (menu.getNumItems() == 0)
+        return;
+
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&addButton),
+        [this](int result)
+        {
+            if (result <= 0)
+                return;
+
+            const int m = result - 1;
+            processor.setEffectAdded(m, true);
+            syncTabs();
+
+            const int index = tabs.getTabNames().indexOf(kEffectNames[m]);
+            if (index >= 0)
+                tabs.setCurrentTabIndex(index);
+        });
+}
+
+void ShaperBloxEditor::removeCurrentEffect()
+{
+    const int index = tabs.getCurrentTabIndex();
+    if (index < 0)
+        return;
+
+    const auto name = tabs.getTabNames()[index];
+    for (int m = 0; m < (int) ShaperBloxProcessor::NumModules; ++m)
+    {
+        if (name == kEffectNames[m])
+        {
+            processor.setEffectAdded(m, false);
+            syncTabs();
+            return;
+        }
+    }
 }
 
 ShaperBloxEditor::~ShaperBloxEditor()
@@ -612,6 +681,7 @@ void ShaperBloxEditor::loadPreset()
             if (file.loadFileAsData(data))
             {
                 processor.setStateInformation(data.getData(), (int) data.getSize());
+                syncTabs();
                 repaint();
             }
         });
@@ -632,6 +702,10 @@ void ShaperBloxEditor::resized()
 {
     auto area = getLocalBounds().reduced(12);
     area.removeFromTop(40);
+
+    // Botones del rack, en la cabecera.
+    addButton.setBounds(getWidth() - 12 - 150, 8, 150, 26);
+    removeButton.setBounds(getWidth() - 12 - 310, 8, 150, 26);
 
     // Fila global: ganancias, CPU y presets.
     auto rg = area.removeFromTop(30);

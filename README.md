@@ -73,6 +73,13 @@ Follow y Duck se han unido en un selector (Off / Follow / Duck) en lugar de dos 
 - **Guardar y cargar presets:** archivos `.shbx` con todos los parámetros y las curvas.
 - **Automatización:** todos los parámetros son automatizables desde el DAW (FL Studio) por defecto.
 
+## Rack de efectos
+
+- El rack empieza vacío. El botón **+ Add effect** muestra los efectos que aún no están en el rack. Al elegir uno, se añade su pestaña.
+- Cada efecto solo puede estar una vez. **Remove effect** lo quita del rack. Su curva y sus ajustes se conservan por si lo vuelves a añadir.
+- Un efecto solo se procesa si está en el rack y activado (On).
+- Los presets guardados antes de esta versión no tienen efectos en el rack: hay que añadirlos de nuevo.
+
 Pendiente de siguientes tandas:
 - Rack con orden de efectos modificable por arrastre (requiere reconstruir la cadena de procesado dinámicamente).
 - Sidechain externo (requiere un segundo bus de entrada en el plugin).
