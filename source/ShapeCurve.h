@@ -4,43 +4,55 @@
 #include <vector>
 
 // Curva de modulación compartida por todos los módulos de ShaperBlox.
-// Dominio: fase normalizada en [0, 1) dentro de un ciclo. Valor: [0, 1].
+// Dominio: fase normalizada en [0, 1]. Valor: [0, 1].
 class ShapeCurve
 {
 public:
-    enum class SegmentType { Line, Step, Bezier };
+    enum class SegmentType { Line = 0, Step = 1, Bezier = 2 };
 
     struct Point
     {
-        double x = 0.0;   // [0, 1]
-        double y = 0.0;   // [0, 1]
-        double cx1 = 0.0; // tangente de control (relativa al punto), solo Bezier
-        double cy1 = 0.0;
-        double cx2 = 0.0;
-        double cy2 = 0.0;
+        double x = 0.0;
+        double y = 0.0;
+        // Tangentes del segmento que sale de este punto (Bézier):
+        // cx1/cy1 = handle de salida (relativo a este punto)
+        // cx2/cy2 = handle de entrada del siguiente punto (relativo a él)
+        double cx1 = 0.0, cy1 = 0.0;
+        double cx2 = 0.0, cy2 = 0.0;
         SegmentType type = SegmentType::Line; // tipo del segmento que sale de este punto
     };
 
     ShapeCurve();
 
-    void setPoints(std::vector<Point> newPoints);
     const std::vector<Point>& getPoints() const noexcept { return points; }
 
-    // Evalúa la curva en una fase [0, 1). Devuelve valor [0, 1].
+    // Cambio en vivo (arrastres) sin registrar historial.
+    void setPointsLive(std::vector<Point> newPoints);
+
+    // Registra el estado actual en el historial de deshacer (llamar antes de un cambio).
+    void snapshot();
+    bool undo();
+    bool redo();
+    bool canUndo() const noexcept { return !undoStack.empty(); }
+    bool canRedo() const noexcept { return !redoStack.empty(); }
+
+    // Evalúa la curva en una fase (se envuelve a [0, 1)). Devuelve valor [0, 1].
     float evaluate(double phase) const noexcept;
 
-    // Suavizado global: mezcla la salida con un filtro de un polo (0 = sin suavizado).
-    void setSmoothing(float amount01) noexcept { smoothing = juce::jlimit(0.0f, 1.0f, amount01); }
-
-    // Carga una forma de onda predefinida (presets de ondas).
     void loadPreset(int presetIndex);
-
     static int getNumPresets() noexcept { return 6; }
     static juce::String getPresetName(int presetIndex);
 
+    void randomize(juce::Random& rng);
+
+    // Copiar / pegar como texto (portapapeles del sistema).
+    juce::String serialize() const;
+    bool deserialize(const juce::String& text);
+
 private:
     std::vector<Point> points;
-    float smoothing = 0.0f;
+    std::vector<std::vector<Point>> undoStack, redoStack;
 
-    float evaluateSegment(const Point& a, const Point& b, double t) const noexcept;
+    static void sanitize(std::vector<Point>& pts);
+    static float evaluateSegment(const Point& a, const Point& b, double phase) noexcept;
 };
