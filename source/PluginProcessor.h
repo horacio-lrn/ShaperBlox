@@ -11,7 +11,8 @@ class ShaperBloxProcessor : public juce::AudioProcessor
 public:
     enum TimeMode { TimeHz = 0, TimeSync = 1 };
     enum TriggerMode { TriggerFree = 0, TriggerMidi = 1, TriggerAudio = 2 };
-    enum ModuleIndex { Volume = 0, Filter, Drive, Crush, Pitch, Reverb, Pan, Width, NumModules };
+    enum ModuleIndex { Volume = 0, Filter, Drive, Crush, Pitch, Reverb, Pan, Width,
+                       LiquidShaper, TimeShaper, NoiseShaper, NumModules };
 
     // Buffer circular de la señal de salida para dibujarla detrás de la curva.
     // Escritor: hilo de audio. Lector: hilo de la interfaz (valores pueden ser de muestras recientes).
@@ -112,6 +113,23 @@ private:
         std::atomic<float>* widthBase = nullptr;
         std::atomic<float>* widthDepth = nullptr;
         std::atomic<float>* widthMix = nullptr;
+
+        std::atomic<float>* liqType = nullptr;
+        std::atomic<float>* liqBase = nullptr;
+        std::atomic<float>* liqDepth = nullptr;
+        std::atomic<float>* liqFb = nullptr;
+        std::atomic<float>* liqMix = nullptr;
+
+        std::atomic<float>* tmMode = nullptr;
+        std::atomic<float>* tmBase = nullptr;
+        std::atomic<float>* tmDepth = nullptr;
+        std::atomic<float>* tmSlice = nullptr;
+        std::atomic<float>* tmMix = nullptr;
+
+        std::atomic<float>* nzType = nullptr;
+        std::atomic<float>* nzBase = nullptr;
+        std::atomic<float>* nzDepth = nullptr;
+        std::atomic<float>* nzMix = nullptr;
     } params;
 
     double sampleRate = 44100.0;
@@ -129,6 +147,12 @@ private:
     std::array<PitchShifter, 2> pitchShifters;
     std::array<FreeverbChannel, 2> reverbChannels;
     std::array<DelayLine, 2> haasDelays;
+
+    std::array<PhaserChannel, 2> phasers;
+    std::array<DelayLine, 2> flangers;
+    std::array<float, 2> flangerLast { 0.0f, 0.0f };
+    std::array<TimeEngine, 2> timeEngines;
+    NoiseGen noiseGen;
 
     // Acumulador para el buffer de visualización.
     float scopeMaxVal = 0.0f;

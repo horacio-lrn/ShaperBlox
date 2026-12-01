@@ -77,6 +77,23 @@ ShaperBloxProcessor::ShaperBloxProcessor()
     params.widthBase  = apvts.getRawParameterValue("widthBase");
     params.widthDepth = apvts.getRawParameterValue("widthDepth");
     params.widthMix   = apvts.getRawParameterValue("widthMix");
+
+    params.liqType  = apvts.getRawParameterValue("liqType");
+    params.liqBase  = apvts.getRawParameterValue("liqBase");
+    params.liqDepth = apvts.getRawParameterValue("liqDepth");
+    params.liqFb    = apvts.getRawParameterValue("liqFeedback");
+    params.liqMix   = apvts.getRawParameterValue("liqMix");
+
+    params.tmMode  = apvts.getRawParameterValue("tmMode");
+    params.tmBase  = apvts.getRawParameterValue("tmBase");
+    params.tmDepth = apvts.getRawParameterValue("tmDepth");
+    params.tmSlice = apvts.getRawParameterValue("tmSlice");
+    params.tmMix   = apvts.getRawParameterValue("tmMix");
+
+    params.nzType  = apvts.getRawParameterValue("nzType");
+    params.nzBase  = apvts.getRawParameterValue("nzBase");
+    params.nzDepth = apvts.getRawParameterValue("nzDepth");
+    params.nzMix   = apvts.getRawParameterValue("nzMix");
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createLayout()
@@ -148,6 +165,29 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
     list.push_back(std::make_unique<P>(ID{ "widthDepth", 1 }, "Width Depth", 0.0f, 1.0f, 1.0f));
     list.push_back(std::make_unique<P>(ID{ "widthMix", 1 }, "Width Mix", 0.0f, 1.0f, 0.0f));
 
+    // ---- Liquid (bypass) ----
+    list.push_back(std::make_unique<C>(ID{ "liqType", 1 }, "Liquid Type",
+        juce::StringArray{ "Phaser", "Flanger" }, 0));
+    list.push_back(std::make_unique<P>(ID{ "liqBase", 1 }, "Liquid Base", 0.0f, 1.0f, 0.3f));
+    list.push_back(std::make_unique<P>(ID{ "liqDepth", 1 }, "Liquid Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "liqFeedback", 1 }, "Feedback", 0.0f, 0.9f, 0.3f));
+    list.push_back(std::make_unique<P>(ID{ "liqMix", 1 }, "Liquid Mix", 0.0f, 1.0f, 0.0f));
+
+    // ---- Time (bypass; base 1 = velocidad normal) ----
+    list.push_back(std::make_unique<C>(ID{ "tmMode", 1 }, "Time Mode",
+        juce::StringArray{ "Stutter", "Reverse", "Tape-stop", "Scratch", "Half-time" }, 0));
+    list.push_back(std::make_unique<P>(ID{ "tmBase", 1 }, "Time Base", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "tmDepth", 1 }, "Time Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "tmSlice", 1 }, "Slice Length", 0.0f, 1.0f, 0.5f));
+    list.push_back(std::make_unique<P>(ID{ "tmMix", 1 }, "Time Mix", 0.0f, 1.0f, 0.0f));
+
+    // ---- Noise (bypass; Amount = cantidad máxima, la curva la modula en dB) ----
+    list.push_back(std::make_unique<C>(ID{ "nzType", 1 }, "Noise Type",
+        juce::StringArray{ "White", "Pink", "Vinyl", "Hiss" }, 0));
+    list.push_back(std::make_unique<P>(ID{ "nzBase", 1 }, "Noise Base", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "nzDepth", 1 }, "Noise Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "nzMix", 1 }, "Noise Amount", 0.0f, 1.0f, 0.0f));
+
     return { list.begin(), list.end() };
 }
 
@@ -176,6 +216,11 @@ void ShaperBloxProcessor::prepareToPlay(double newSampleRate, int)
         pitchShifters[(size_t) ch].prepare(sampleRate);
         reverbChannels[(size_t) ch].prepare(sampleRate, ch == 1 ? 23 : 0);
         haasDelays[(size_t) ch].prepare((int) (0.05 * sampleRate));
+
+        timeEngines[(size_t) ch].prepare(sampleRate);
+        phasers[(size_t) ch].reset();
+        flangers[(size_t) ch].prepare((int) (0.03 * sampleRate));
+        flangerLast[(size_t) ch] = 0.0f;
     }
 
     // El pitch shifter añade latencia; la declaramos para que el host la compense.
@@ -240,6 +285,23 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     const float widthBase  = params.widthBase->load();
     const float widthDepth = params.widthDepth->load();
     const float widthMix   = params.widthMix->load();
+
+    const int liqType    = (int) params.liqType->load();
+    const float liqBase  = params.liqBase->load();
+    const float liqDepth = params.liqDepth->load();
+    const float liqFb    = params.liqFb->load();
+    const float liqMix   = params.liqMix->load();
+
+    const int tmMode    = (int) params.tmMode->load();
+    const float tmBase  = params.tmBase->load();
+    const float tmDepth = params.tmDepth->load();
+    const float tmSlice = params.tmSlice->load();
+    const float tmMix   = params.tmMix->load();
+
+    const int nzType   = (int) params.nzType->load();
+    const float nzBase = params.nzBase->load();
+    const float nzDepth = params.nzDepth->load();
+    const float nzMix  = params.nzMix->load();
 
     // ---- Tempo del host ----
     double bpm = 120.0;
@@ -343,13 +405,45 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         const double revNorm = (1.0 - revDepth) * revBase + revDepth * smoothed[Reverb];
         const float revFeedback = (float) (0.70 + 0.28 * revNorm);
 
+        // Liquid: frecuencia (phaser) o retardo (flanger) según la curva.
+        const double liqNorm = (1.0 - liqDepth) * liqBase + liqDepth * smoothed[LiquidShaper];
+        const float liqFeedbackClamped = juce::jmin(liqFb, 0.9f);
+
+        // Time: la curva elige velocidad del lector o bucle, según el modo.
+        const double timeNorm = (1.0 - tmDepth) * tmBase + tmDepth * smoothed[TimeShaper];
+        const double sliceSamples = 0.005 * sampleRate * std::pow(100.0, (double) tmSlice);
+        const bool tmGate = timeNorm > 0.5;
+        double tSpeed = 1.0;
+        double tLoop = 0.0;
+        switch (tmMode)
+        {
+            case 0: tLoop = tmGate ? sliceSamples : 0.0; break;                          // Stutter
+            case 1: tLoop = tmGate ? sliceSamples : 0.0; tSpeed = tmGate ? -1.0 : 1.0;   // Reverse
+                    break;
+            case 2: tSpeed = timeNorm; break;                                            // Tape-stop
+            case 3: tLoop = sliceSamples; tSpeed = (timeNorm - 0.5) * 4.0; break;        // Scratch
+            case 4: tSpeed = 0.5 + 0.5 * timeNorm; break;                                // Half-time
+            default: break;
+        }
+
+        // Noise: la curva modula la amplitud entre -60 dB y 0 dB, escalada por Amount.
+        const double nzNorm = (1.0 - nzDepth) * nzBase + nzDepth * smoothed[NoiseShaper];
+        const float nzAmp = nzMix * (float) std::pow(10.0, 3.0 * nzNorm - 3.0);
+
         // ---- Cadena por canal: Pitch -> Volume -> Filter -> Drive -> Crush -> Reverb ----
         std::array<float, 2> chOut { 0.0f, 0.0f };
         for (int ch = 0; ch < numChannels; ++ch)
         {
             float x = buffer.getSample(ch, i);
 
-            // 0) Pitch (granular)
+            // 0a) Time (stutter, reverse, tape-stop, scratch, half-time)
+            if (tmMix > 0.0f)
+            {
+                const float y = timeEngines[(size_t) ch].process(x, tSpeed, tLoop);
+                x = (1.0f - tmMix) * x + tmMix * y;
+            }
+
+            // 0b) Pitch (granular)
             if (pitchMix > 0.0f)
             {
                 const float y = pitchShifters[(size_t) ch].process(x, ratio);
@@ -401,6 +495,27 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 x = (1.0f - crushMix) * x + crushMix * crushHeld[ch];
             }
 
+            // 4b) Liquid (phaser o flanger)
+            if (liqMix > 0.0f)
+            {
+                float y = x;
+                if (liqType == 0)
+                {
+                    const double fc = juce::jmin(200.0 * std::pow(2.0, liqNorm * 6.0), 0.45 * sampleRate);
+                    const double g = std::tan(juce::MathConstants<double>::pi * fc / sampleRate);
+                    y = 0.5f * phasers[(size_t) ch].process(x, g, liqFeedbackClamped);
+                }
+                else
+                {
+                    const double delaySamples = (1.0 + liqNorm * 9.0) * 0.001 * sampleRate;
+                    const float fl = flangers[(size_t) ch].process(
+                        x + liqFeedbackClamped * flangerLast[(size_t) ch], delaySamples);
+                    flangerLast[(size_t) ch] = fl;
+                    y = 0.5f * (x + fl);
+                }
+                x = (1.0f - liqMix) * x + liqMix * y;
+            }
+
             // 5) Reverb (decay modulado por la curva)
             if (revMix > 0.0f)
             {
@@ -450,6 +565,14 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
 
             chOut[0] = L;
             chOut[1] = R;
+        }
+
+        // ---- Noise: aditivo, después de Width ----
+        if (nzMix > 0.0f)
+        {
+            const float n = noiseGen.next(nzType) * nzAmp;
+            for (int ch = 0; ch < numChannels; ++ch)
+                chOut[(size_t) ch] += n;
         }
 
         for (int ch = 0; ch < numChannels; ++ch)

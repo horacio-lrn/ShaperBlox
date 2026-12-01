@@ -37,7 +37,19 @@ Limitaciones de esta versión:
 - El pitch shifter no conserva formantes. Es la mejora pendiente.
 - El reverb no tiene ducking todavía.
 
-Pendiente: Liquid, Time y Noise.
+## Estado: Fase 4 (en curso, pendiente de compilación)
+
+Cadena completa: Time → Pitch → Volume → Filter → Drive → Crush → Liquid → Reverb → Pan → Width → Noise.
+
+- **LiquidShaper:** phaser de 4 etapas allpass o flanger con retardo modulado y realimentación. La curva controla la frecuencia de los notches (phaser) o la profundidad del retardo (flanger).
+- **TimeShaper:** motor de lectura variable sobre 4 s de audio. Modos: Stutter (bucle de la última porción), Reverse (bucle invertido), Tape-stop (la curva controla la velocidad hasta parar), Scratch (velocidad bipolar en bucle) y Half-time. La curva decide cuándo se activa el bucle (por encima de 0.5) en Stutter y Reverse.
+- **NoiseShaper:** white, pink, vinyl (crepitar) y hiss. La curva modula la amplitud entre −60 y 0 dB, escalada por Amount.
+
+Limitaciones de esta versión:
+- Time usa interpolación lineal y los cambios de bucle pueden producir clics. Se pulirá tras probarlo.
+- El módulo Time no está sincronizado con el BPM todavía.
+
+Pendiente: Fase 5 (presets, pruebas y empaquetado).
 
 ## Compilación
 

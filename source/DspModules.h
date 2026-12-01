@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 // Bloques de DSP de la Fase 3 (header-only).
@@ -154,4 +155,175 @@ private:
     std::array<float, 8> combStore {};
     std::array<std::vector<float>, 4> apBuf;
     std::array<int, 4> apIdx {};
+};
+
+// ---------------------------------------------------------------------------
+// Phaser: 4 etapas allpass de primer orden. La frecuencia de los notches
+// la fija la curva. Devuelve dry + allpass (genera muescas).
+// ---------------------------------------------------------------------------
+class PhaserChannel
+{
+public:
+    void reset() noexcept
+    {
+        x1.fill(0.0);
+        y1.fill(0.0);
+        fb = 0.0;
+    }
+
+    // g = tan(pi * fc / sampleRate)
+    float process(float in, double g, double feedback) noexcept
+    {
+        const double a = (g - 1.0) / (g + 1.0);
+        double x = (double) in + feedback * fb;
+        for (size_t s = 0; s < 4; ++s)
+        {
+            const double y = a * x + x1[s] - a * y1[s];
+            x1[s] = x;
+            y1[s] = y;
+            x = y;
+        }
+        fb = x;
+        return (float) ((double) in + x);
+    }
+
+private:
+    std::array<double, 4> x1 {}, y1 {};
+    double fb = 0.0;
+};
+
+// ---------------------------------------------------------------------------
+// Motor de tiempo: lector variable sobre un buffer de 4 s.
+//   speed = 1 normal, 0 parado (tape-stop), 0.5 half-time, negativo = reversa.
+//   loop > 1 fija un bucle de esa longitud en muestras (stutter, scratch, reversa).
+// ---------------------------------------------------------------------------
+class TimeEngine
+{
+public:
+    void prepare(double sampleRate)
+    {
+        size = (long long) (4.0 * sampleRate);
+        buf.assign((size_t) size, 0.0f);
+        writeCount = 0;
+        readPos = 0.0;
+        winStart = 0.0;
+        loopLen = 0.0;
+        stuttering = false;
+    }
+
+    float process(float x, double speed, double loop) noexcept
+    {
+        buf[(size_t) (writeCount % size)] = x;
+        ++writeCount;
+        const double wr = (double) writeCount;
+
+        if (loop > 1.0)
+        {
+            if (!stuttering || std::abs(loop - loopLen) > 0.5)
+            {
+                stuttering = true;
+                loopLen = loop;
+                winStart = juce::jmax(0.0, wr - loop);
+                readPos = winStart;
+            }
+
+            readPos += speed;
+            const double winEnd = winStart + loopLen;
+            if (readPos >= winEnd)        readPos -= loopLen;
+            else if (readPos < winStart)  readPos += loopLen;
+        }
+        else
+        {
+            stuttering = false;
+            const double delay = wr - readPos;
+            if (delay > (double) size - 8.0) readPos = wr - 1024.0;
+            else if (delay < 2.0)            readPos = wr - 2.0;
+            readPos += speed;
+        }
+
+        return sample(readPos);
+    }
+
+private:
+    float sample(double p) const noexcept
+    {
+        if (p < 0.0) return 0.0f;
+        const auto i0 = (long long) p;
+        const float f = (float) (p - (double) i0);
+        const float a = buf[(size_t) (i0 % size)];
+        const float b = buf[(size_t) ((i0 + 1) % size)];
+        return a + (b - a) * f;
+    }
+
+    std::vector<float> buf;
+    long long size = 0;
+    long long writeCount = 0;
+    double readPos = 0.0;
+    double winStart = 0.0;
+    double loopLen = 0.0;
+    bool stuttering = false;
+};
+
+// ---------------------------------------------------------------------------
+// Generadores de ruido: 0 White, 1 Pink, 2 Vinyl (crepitar), 3 Hiss (paso alto).
+// Salida aproximada en [-1, 1].
+// ---------------------------------------------------------------------------
+class NoiseGen
+{
+public:
+    float next(int type) noexcept
+    {
+        switch (type)
+        {
+            case 1:  return pink();
+            case 2:  return vinyl();
+            case 3:  return hiss();
+            default: return white();
+        }
+    }
+
+private:
+    std::uint32_t state = 0x9E3779B9u;
+    std::array<float, 7> b {};
+    float crack = 0.0f;
+    float prevWhite = 0.0f;
+
+    float white() noexcept
+    {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return (float) state * (2.0f / 4294967296.0f) - 1.0f;
+    }
+
+    // Paul Kellet, filtro de 7 polos (ruido rosa).
+    float pink() noexcept
+    {
+        const float w = white();
+        b[0] = 0.99886f * b[0] + w * 0.0555179f;
+        b[1] = 0.99332f * b[1] + w * 0.0750759f;
+        b[2] = 0.96900f * b[2] + w * 0.1538520f;
+        b[3] = 0.86650f * b[3] + w * 0.3104856f;
+        b[4] = 0.55000f * b[4] + w * 0.5329522f;
+        b[5] = -0.7616f * b[5] - w * 0.0168980f;
+        const float out = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362f;
+        b[6] = w * 0.115926f;
+        return out * 0.11f;
+    }
+
+    float vinyl() noexcept
+    {
+        const float w = white();
+        if (std::abs(w) > 0.9993f) crack = w;   // chasquido aislado
+        else                       crack *= 0.7f;
+        return crack * 0.6f + pink() * 0.04f;
+    }
+
+    float hiss() noexcept
+    {
+        const float w = white();
+        const float y = w - prevWhite;          // paso alto suave
+        prevWhite = w;
+        return y * 0.25f;
+    }
 };

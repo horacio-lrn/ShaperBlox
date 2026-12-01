@@ -494,6 +494,18 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     tabs.addTab("Width", juce::Colour(0xff4dd0e1), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Width], "Width",
         { slider("Base (0.5 = 1x)", "widthBase"), slider("Depth", "widthDepth"), slider("Mix", "widthMix") }), true);
 
+    tabs.addTab("Liquid", juce::Colour(0xff4fc3f7), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::LiquidShaper], "Liquid",
+        { combo("Type", "liqType", { "Phaser", "Flanger" }), slider("Base", "liqBase"),
+          slider("Depth", "liqDepth"), slider("Feedback", "liqFeedback"), slider("Mix", "liqMix") }), true);
+
+    tabs.addTab("Time", juce::Colour(0xffb0bec5), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::TimeShaper], "Time",
+        { combo("Mode", "tmMode", { "Stutter", "Reverse", "Tape-stop", "Scratch", "Half-time" }),
+          slider("Base", "tmBase"), slider("Depth", "tmDepth"), slider("Slice", "tmSlice"), slider("Mix", "tmMix") }), true);
+
+    tabs.addTab("Noise", juce::Colour(0xffa1887f), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::NoiseShaper], "Noise",
+        { combo("Type", "nzType", { "White", "Pink", "Vinyl", "Hiss" }), slider("Base", "nzBase"),
+          slider("Depth", "nzDepth"), slider("Amount", "nzMix") }), true);
+
     addAndMakeVisible(tabs);
 }
 
