@@ -573,7 +573,7 @@ ShaperBloxEditor::~ShaperBloxEditor()
 
 void ShaperBloxEditor::timerCallback()
 {
-    const int percent = juce::roundToInt(processor.cpuLoad.load() * 100.0f);
+    const int percent = juce::roundToInt(processor.getCpuLoad() * 100.0f);
     cpuLabel.setText("CPU " + juce::String(percent) + "%", juce::dontSendNotification);
 }
 

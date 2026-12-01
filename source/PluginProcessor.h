@@ -59,6 +59,9 @@ public:
 
     static double divisionToBeats(int index) noexcept;
 
+    // Carga de CPU del último bloque (0 = nada, 1 = todo el presupuesto del bloque).
+    float getCpuLoad() const noexcept { return cpuLoad.load(); }
+
     // Prefijo de los parámetros del seguidor de envolvente de cada módulo ("vol", "flt", ...).
     static juce::String envPrefix(int module);
 
