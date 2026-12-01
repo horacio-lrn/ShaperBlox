@@ -76,6 +76,8 @@ private:
     juce::TextButton copyButton { "Copy" }, pasteButton { "Paste" }, randomButton { "Random" };
     juce::TextButton selectButton { "Select" }, drawButton { "Draw" };
     juce::ComboBox presetBox, segmentBox;
+    juce::ToggleButton onButton { "On" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt;
 
     struct Row
     {
@@ -90,11 +92,15 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModuleTab)
 };
 
-class ShaperBloxEditor : public juce::AudioProcessorEditor
+class ShaperBloxEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     explicit ShaperBloxEditor(ShaperBloxProcessor&);
-    ~ShaperBloxEditor() override = default;
+    ~ShaperBloxEditor() override;
+
+    void timerCallback() override;
+    void savePreset();
+    void loadPreset();
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -114,6 +120,19 @@ private:
     using ComboAtt = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     std::unique_ptr<SliderAtt> rateAtt, thresholdAtt, offsetAtt, phaseAtt, smoothAtt;
     std::unique_ptr<ComboAtt> timeModeAtt, divisionAtt, triggerAtt;
+
+    // Ganancias, mezcla maestra, compresor, CPU y presets.
+    juce::Slider inGainSlider, outGainSlider, masterMixSlider;
+    juce::Slider compThrSlider, compRatioSlider, compAtkSlider, compRelSlider, compMakeupSlider;
+    juce::Label inGainLabel, outGainLabel, masterMixLabel;
+    juce::Label compThrLabel, compRatioLabel, compAtkLabel, compRelLabel, compMakeupLabel;
+    juce::ToggleButton compOnButton { "Compressor" };
+    juce::Label cpuLabel;
+    juce::TextButton saveButton { "Save preset" }, loadButton { "Load preset" };
+    std::unique_ptr<SliderAtt> inGainAtt, outGainAtt, masterMixAtt, compThrAtt, compRatioAtt,
+                               compAtkAtt, compRelAtt, compMakeupAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> compOnAtt;
+    std::unique_ptr<juce::FileChooser> chooser;
 
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
 

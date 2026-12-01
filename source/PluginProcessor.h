@@ -133,6 +133,16 @@ private:
         std::atomic<float>* nzBase = nullptr;
         std::atomic<float>* nzDepth = nullptr;
         std::atomic<float>* nzMix = nullptr;
+
+        std::atomic<float>* inGain = nullptr;
+        std::atomic<float>* outGain = nullptr;
+        std::atomic<float>* masterMix = nullptr;
+        std::atomic<float>* compOn = nullptr;
+        std::atomic<float>* compThr = nullptr;
+        std::atomic<float>* compRatio = nullptr;
+        std::atomic<float>* compAtk = nullptr;
+        std::atomic<float>* compRel = nullptr;
+        std::atomic<float>* compMakeup = nullptr;
     } params;
 
     double sampleRate = 44100.0;
@@ -147,6 +157,7 @@ private:
         std::atomic<float>* sens = nullptr;
         std::atomic<float>* amt = nullptr;
         std::atomic<float>* mode = nullptr;   // 0 Off, 1 Follow, 2 Duck
+        std::atomic<float>* on = nullptr;     // módulo activado
     };
     struct EnvBlock
     {
@@ -184,6 +195,13 @@ private:
     std::array<float, 2> flangerLast { 0.0f, 0.0f };
     std::array<TimeEngine, 2> timeEngines;
     NoiseGen noiseGen;
+
+    // Compresor (sobre la salida de la cadena) y entrada en seco para Master Dry/Wet.
+    double compEnv = 0.0;                       // reducción de ganancia suavizada, en dB
+    std::array<float, 2> dryIn { 0.0f, 0.0f };
+
+    // Carga de CPU del último bloque (0 = nada, 1 = todo el presupuesto del bloque).
+    std::atomic<float> cpuLoad { 0.0f };
 
     // Acumulador para el buffer de visualización.
     float scopeMaxVal = 0.0f;

@@ -296,6 +296,10 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     allControls.push_back({ "Threshold", prefix + "Thr", false, {} });
     allControls.push_back({ "Sensitivity", prefix + "Sens", false, {} });
     allControls.push_back({ "Env amount", prefix + "EAmt", false, {} });
+
+    // Interruptor de activación del módulo.
+    addAndMakeVisible(onButton);
+    onAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.apvts, prefix + "On", onButton);
     addAndMakeVisible(curveEditor);
 
     for (auto* b : { &undoButton, &redoButton, &copyButton, &pasteButton, &randomButton, &selectButton, &drawButton })
@@ -406,6 +410,7 @@ void ModuleTab::resized()
     place(randomButton, 70);
     place(selectButton, 60);
     place(drawButton, 60);
+    place(onButton, 50);
     top.removeFromLeft(10);
     place(presetBox, 130);
     place(segmentBox, 100);
@@ -434,7 +439,7 @@ void ModuleTab::resized()
 ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
-    setSize(860, 760);
+    setSize(860, 830);
     setWantsKeyboardFocus(true);
 
     // ---- Temporización global ----
@@ -479,6 +484,35 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     timeModeAtt  = std::make_unique<ComboAtt>(processor.apvts, "timeMode", timeModeBox);
     divisionAtt  = std::make_unique<ComboAtt>(processor.apvts, "division", divisionBox);
     triggerAtt   = std::make_unique<ComboAtt>(processor.apvts, "trigger", triggerBox);
+
+    // ---- Ganancias, mezcla maestra, compresor, CPU y presets ----
+    addSlider(inGainSlider, inGainLabel, "Input");
+    addSlider(outGainSlider, outGainLabel, "Output");
+    addSlider(masterMixSlider, masterMixLabel, "Dry/Wet");
+    addSlider(compThrSlider, compThrLabel, "Thr");
+    addSlider(compRatioSlider, compRatioLabel, "Ratio");
+    addSlider(compAtkSlider, compAtkLabel, "Atk");
+    addSlider(compRelSlider, compRelLabel, "Rel");
+    addSlider(compMakeupSlider, compMakeupLabel, "Makeup");
+    addAndMakeVisible(compOnButton);
+    addAndMakeVisible(cpuLabel);
+    cpuLabel.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    addAndMakeVisible(saveButton);
+    addAndMakeVisible(loadButton);
+    saveButton.onClick = [this] { savePreset(); };
+    loadButton.onClick = [this] { loadPreset(); };
+
+    inGainAtt     = std::make_unique<SliderAtt>(processor.apvts, "inGain", inGainSlider);
+    outGainAtt    = std::make_unique<SliderAtt>(processor.apvts, "outGain", outGainSlider);
+    masterMixAtt  = std::make_unique<SliderAtt>(processor.apvts, "masterMix", masterMixSlider);
+    compThrAtt    = std::make_unique<SliderAtt>(processor.apvts, "compThr", compThrSlider);
+    compRatioAtt  = std::make_unique<SliderAtt>(processor.apvts, "compRatio", compRatioSlider);
+    compAtkAtt    = std::make_unique<SliderAtt>(processor.apvts, "compAtk", compAtkSlider);
+    compRelAtt    = std::make_unique<SliderAtt>(processor.apvts, "compRel", compRelSlider);
+    compMakeupAtt = std::make_unique<SliderAtt>(processor.apvts, "compMakeup", compMakeupSlider);
+    compOnAtt     = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.apvts, "compOn", compOnButton);
+
+    startTimerHz(4);
 
     // ---- Pestañas por módulo ----
     using Ctl = ModuleTab::Control;
@@ -532,6 +566,57 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     addAndMakeVisible(tabs);
 }
 
+ShaperBloxEditor::~ShaperBloxEditor()
+{
+    stopTimer();
+}
+
+void ShaperBloxEditor::timerCallback()
+{
+    const int percent = juce::roundToInt(processor.cpuLoad.load() * 100.0f);
+    cpuLabel.setText("CPU " + juce::String(percent) + "%", juce::dontSendNotification);
+}
+
+void ShaperBloxEditor::savePreset()
+{
+    chooser = std::make_unique<juce::FileChooser>("Guardar preset de ShaperBlox",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("MiPreset.shbx"),
+        "*.shbx");
+
+    chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+        [this](const juce::FileChooser& fc)
+        {
+            const auto file = fc.getResult();
+            if (file == juce::File{})
+                return;
+
+            juce::MemoryBlock data;
+            processor.getStateInformation(data);
+            file.replaceWithData(data.getData(), data.getSize());
+        });
+}
+
+void ShaperBloxEditor::loadPreset()
+{
+    chooser = std::make_unique<juce::FileChooser>("Cargar preset de ShaperBlox",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.shbx");
+
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [this](const juce::FileChooser& fc)
+        {
+            const auto file = fc.getResult();
+            if (file == juce::File{})
+                return;
+
+            juce::MemoryBlock data;
+            if (file.loadFileAsData(data))
+            {
+                processor.setStateInformation(data.getData(), (int) data.getSize());
+                repaint();
+            }
+        });
+}
+
 void ShaperBloxEditor::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff141416));
@@ -547,6 +632,31 @@ void ShaperBloxEditor::resized()
 {
     auto area = getLocalBounds().reduced(12);
     area.removeFromTop(40);
+
+    // Fila global: ganancias, CPU y presets.
+    auto rg = area.removeFromTop(30);
+    auto cell = [](juce::Rectangle<int>& r, juce::Label& l, juce::Component& c, int w)
+    {
+        auto box = r.removeFromLeft(w);
+        l.setBounds(box.removeFromLeft(56));
+        c.setBounds(box.reduced(2, 2));
+    };
+    cell(rg, inGainLabel, inGainSlider, 150);
+    cell(rg, outGainLabel, outGainSlider, 150);
+    cell(rg, masterMixLabel, masterMixSlider, 150);
+    cpuLabel.setBounds(rg.removeFromLeft(90));
+    saveButton.setBounds(rg.removeFromLeft(110).reduced(2));
+    loadButton.setBounds(rg.removeFromLeft(110).reduced(2));
+
+    // Fila del compresor.
+    auto rc = area.removeFromTop(30);
+    compOnButton.setBounds(rc.removeFromLeft(120).reduced(2));
+    cell(rc, compThrLabel, compThrSlider, 140);
+    cell(rc, compRatioLabel, compRatioSlider, 140);
+    cell(rc, compAtkLabel, compAtkSlider, 140);
+    cell(rc, compRelLabel, compRelSlider, 140);
+    cell(rc, compMakeupLabel, compMakeupSlider, 140);
+    area.removeFromTop(4);
 
     // Temporización: dos filas.
     auto r1 = area.removeFromTop(30);

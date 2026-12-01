@@ -63,7 +63,25 @@ Cada módulo tiene su propio seguidor de envolvente, que mide el nivel de entrad
 
 Follow y Duck se han unido en un selector (Off / Follow / Duck) en lugar de dos interruptores independientes.
 
-Pendiente: Fase 5 (presets, pruebas y empaquetado).
+## Funciones generales (tanda 1)
+
+- **Activar y desactivar módulos:** botón On en la cabecera de cada pestaña. Un módulo desactivado pasa la señal sin procesar.
+- **Input Gain y Output Gain:** ±24 dB.
+- **Master Dry/Wet:** mezcla la señal original con la procesada en la salida.
+- **Compresor:** después de la cadena, con Threshold, Ratio, Attack, Release y Makeup.
+- **Medidor de CPU:** porcentaje del tiempo de proceso frente al tiempo real del bloque.
+- **Guardar y cargar presets:** archivos `.shbx` con todos los parámetros y las curvas.
+- **Automatización:** todos los parámetros son automatizables desde el DAW (FL Studio) por defecto.
+
+Pendiente de siguientes tandas:
+- Rack con orden de efectos modificable por arrastre (requiere reconstruir la cadena de procesado dinámicamente).
+- Sidechain externo (requiere un segundo bus de entrada en el plugin).
+- Presets de fábrica (contenido).
+- Undo/redo global (hoy solo funciona dentro de cada curva).
+- Mapeo de control MIDI (CC) a parámetros. Hoy el MIDI solo dispara los ciclos.
+- Osciloscopio dedicado. Hoy la señal se ve de fondo en cada curva.
+
+Pendiente: Fase 5 (presets de fábrica, pruebas y empaquetado).
 
 ## Compilación
 
