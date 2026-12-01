@@ -288,14 +288,14 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
 {
     // Controles del seguidor de envolvente, comunes a todos los módulos.
     auto allControls = controls;
-    const auto p = envPrefixFor(name);
-    allControls.push_back({ "Env mode", p + "EMode", true, { "Off", "Follow", "Duck" } });
-    allControls.push_back({ "Attack", p + "Atk", false, {} });
-    allControls.push_back({ "Hold", p + "Hold", false, {} });
-    allControls.push_back({ "Release", p + "Rel", false, {} });
-    allControls.push_back({ "Threshold", p + "Thr", false, {} });
-    allControls.push_back({ "Sensitivity", p + "Sens", false, {} });
-    allControls.push_back({ "Env amount", p + "EAmt", false, {} });
+    const auto prefix = envPrefixFor(name);
+    allControls.push_back({ "Env mode", prefix + "EMode", true, { "Off", "Follow", "Duck" } });
+    allControls.push_back({ "Attack", prefix + "Atk", false, {} });
+    allControls.push_back({ "Hold", prefix + "Hold", false, {} });
+    allControls.push_back({ "Release", prefix + "Rel", false, {} });
+    allControls.push_back({ "Threshold", prefix + "Thr", false, {} });
+    allControls.push_back({ "Sensitivity", prefix + "Sens", false, {} });
+    allControls.push_back({ "Env amount", prefix + "EAmt", false, {} });
     addAndMakeVisible(curveEditor);
 
     for (auto* b : { &undoButton, &redoButton, &copyButton, &pasteButton, &randomButton, &selectButton, &drawButton })
