@@ -14,14 +14,14 @@ namespace
     }
 
     // Saturación / wavefolding según el tipo.
-    inline float shapeSample(float x, int type, float driveNorm) noexcept
+    inline float shapeSample(float x, int type) noexcept
     {
         switch (type)
         {
-            case 0:  return std::tanh(x);                                           // Soft
-            case 1:  return juce::jlimit(-1.0f, 1.0f, x);                           // Hard clip
-            case 2:  return std::sin(juce::MathConstants<float>::halfPi * x);       // Wavefold
-            case 3:  return std::tanh(x + 0.25f) - std::tanh(0.25f);                // Saturate asimétrica
+            case 0:  return std::tanh(x);                                      // Soft
+            case 1:  return juce::jlimit(-1.0f, 1.0f, x);                      // Hard clip
+            case 2:  return std::sin(juce::MathConstants<float>::halfPi * x);  // Wavefold
+            case 3:  return std::tanh(x + 0.25f) - std::tanh(0.25f);           // Saturate asimétrica
             default: return std::tanh(x);
         }
     }
@@ -60,6 +60,23 @@ ShaperBloxProcessor::ShaperBloxProcessor()
     params.crushBase  = apvts.getRawParameterValue("crushBase");
     params.crushDepth = apvts.getRawParameterValue("crushDepth");
     params.crushMix   = apvts.getRawParameterValue("crushMix");
+
+    params.pitchBase  = apvts.getRawParameterValue("pitchBase");
+    params.pitchDepth = apvts.getRawParameterValue("pitchDepth");
+    params.pitchMix   = apvts.getRawParameterValue("pitchMix");
+
+    params.revBase  = apvts.getRawParameterValue("revBase");
+    params.revDepth = apvts.getRawParameterValue("revDepth");
+    params.revMix   = apvts.getRawParameterValue("revMix");
+
+    params.panBase  = apvts.getRawParameterValue("panBase");
+    params.panDepth = apvts.getRawParameterValue("panDepth");
+    params.panHaas  = apvts.getRawParameterValue("panHaas");
+    params.panMix   = apvts.getRawParameterValue("panMix");
+
+    params.widthBase  = apvts.getRawParameterValue("widthBase");
+    params.widthDepth = apvts.getRawParameterValue("widthDepth");
+    params.widthMix   = apvts.getRawParameterValue("widthMix");
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createLayout()
@@ -68,49 +85,70 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
     using C = juce::AudioParameterChoice;
     using ID = juce::ParameterID;
 
-    std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> list;
 
     // ---- Global / temporización ----
-    params.push_back(std::make_unique<P>(ID{ "offset", 1 }, "Offset", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<P>(ID{ "phase", 1 }, "Phase", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<P>(ID{ "smooth", 1 }, "Smooth", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<P>(ID{ "rate", 1 }, "Rate (Hz)",
+    list.push_back(std::make_unique<P>(ID{ "offset", 1 }, "Offset", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "phase", 1 }, "Phase", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "smooth", 1 }, "Smooth", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "rate", 1 }, "Rate (Hz)",
         juce::NormalisableRange<float>(0.01f, 50.0f, 0.0f, 0.3f), 1.0f));
-    params.push_back(std::make_unique<C>(ID{ "division", 1 }, "Division",
+    list.push_back(std::make_unique<C>(ID{ "division", 1 }, "Division",
         juce::StringArray{ "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" }, 4));
-    params.push_back(std::make_unique<C>(ID{ "timeMode", 1 }, "Time Mode",
+    list.push_back(std::make_unique<C>(ID{ "timeMode", 1 }, "Time Mode",
         juce::StringArray{ "Hz", "Sync" }, 0));
-    params.push_back(std::make_unique<C>(ID{ "trigger", 1 }, "Trigger",
+    list.push_back(std::make_unique<C>(ID{ "trigger", 1 }, "Trigger",
         juce::StringArray{ "Free", "MIDI", "Audio" }, 0));
-    params.push_back(std::make_unique<P>(ID{ "threshold", 1 }, "Threshold (dB)", -60.0f, 0.0f, -20.0f));
+    list.push_back(std::make_unique<P>(ID{ "threshold", 1 }, "Threshold (dB)", -60.0f, 0.0f, -20.0f));
 
     // ---- Volume ----
-    params.push_back(std::make_unique<P>(ID{ "amount", 1 }, "Volume Depth", 0.0f, 1.0f, 1.0f));
-    params.push_back(std::make_unique<P>(ID{ "mix", 1 }, "Volume Mix", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "amount", 1 }, "Volume Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "mix", 1 }, "Volume Mix", 0.0f, 1.0f, 1.0f));
 
-    // ---- Filter (bypass por defecto: mix = 0) ----
-    params.push_back(std::make_unique<C>(ID{ "filterType", 1 }, "Filter Type",
+    // ---- Filter (bypass por defecto) ----
+    list.push_back(std::make_unique<C>(ID{ "filterType", 1 }, "Filter Type",
         juce::StringArray{ "Low-pass", "High-pass", "Band-pass", "Notch" }, 0));
-    params.push_back(std::make_unique<P>(ID{ "filterBase", 1 }, "Cutoff Base", 0.0f, 1.0f, 1.0f));
-    params.push_back(std::make_unique<P>(ID{ "filterDepth", 1 }, "Cutoff Depth", 0.0f, 1.0f, 1.0f));
-    params.push_back(std::make_unique<P>(ID{ "filterRes", 1 }, "Resonance", 0.0f, 1.0f, 0.2f));
-    params.push_back(std::make_unique<P>(ID{ "filterMix", 1 }, "Filter Mix", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "filterBase", 1 }, "Cutoff Base", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "filterDepth", 1 }, "Cutoff Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "filterRes", 1 }, "Resonance", 0.0f, 1.0f, 0.2f));
+    list.push_back(std::make_unique<P>(ID{ "filterMix", 1 }, "Filter Mix", 0.0f, 1.0f, 0.0f));
 
     // ---- Drive (bypass por defecto) ----
-    params.push_back(std::make_unique<C>(ID{ "driveType", 1 }, "Drive Type",
+    list.push_back(std::make_unique<C>(ID{ "driveType", 1 }, "Drive Type",
         juce::StringArray{ "Soft", "Hard clip", "Wavefold", "Saturate" }, 0));
-    params.push_back(std::make_unique<P>(ID{ "driveBase", 1 }, "Drive Base", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<P>(ID{ "driveDepth", 1 }, "Drive Depth", 0.0f, 1.0f, 1.0f));
-    params.push_back(std::make_unique<P>(ID{ "driveMix", 1 }, "Drive Mix", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "driveBase", 1 }, "Drive Base", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "driveDepth", 1 }, "Drive Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "driveMix", 1 }, "Drive Mix", 0.0f, 1.0f, 0.0f));
 
     // ---- Crush (bypass por defecto) ----
-    params.push_back(std::make_unique<C>(ID{ "crushMode", 1 }, "Crush Mode",
+    list.push_back(std::make_unique<C>(ID{ "crushMode", 1 }, "Crush Mode",
         juce::StringArray{ "Bits", "Rate", "Both" }, 0));
-    params.push_back(std::make_unique<P>(ID{ "crushBase", 1 }, "Crush Base", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<P>(ID{ "crushDepth", 1 }, "Crush Depth", 0.0f, 1.0f, 1.0f));
-    params.push_back(std::make_unique<P>(ID{ "crushMix", 1 }, "Crush Mix", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "crushBase", 1 }, "Crush Base", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "crushDepth", 1 }, "Crush Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "crushMix", 1 }, "Crush Mix", 0.0f, 1.0f, 0.0f));
 
-    return { params.begin(), params.end() };
+    // ---- Pitch (bypass; base 0.5 = sin transposición) ----
+    list.push_back(std::make_unique<P>(ID{ "pitchBase", 1 }, "Pitch Base", 0.0f, 1.0f, 0.5f));
+    list.push_back(std::make_unique<P>(ID{ "pitchDepth", 1 }, "Pitch Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "pitchMix", 1 }, "Pitch Mix", 0.0f, 1.0f, 0.0f));
+
+    // ---- Reverb (bypass) ----
+    list.push_back(std::make_unique<P>(ID{ "revBase", 1 }, "Decay Base", 0.0f, 1.0f, 0.5f));
+    list.push_back(std::make_unique<P>(ID{ "revDepth", 1 }, "Decay Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "revMix", 1 }, "Reverb Mix", 0.0f, 1.0f, 0.0f));
+
+    // ---- Pan (bypass) ----
+    list.push_back(std::make_unique<P>(ID{ "panBase", 1 }, "Pan Base", 0.0f, 1.0f, 0.5f));
+    list.push_back(std::make_unique<P>(ID{ "panDepth", 1 }, "Pan Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "panHaas", 1 }, "Haas Amount", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<P>(ID{ "panMix", 1 }, "Pan Mix", 0.0f, 1.0f, 0.0f));
+
+    // ---- Width (bypass; base 0.5 = anchura 1x) ----
+    list.push_back(std::make_unique<P>(ID{ "widthBase", 1 }, "Width Base", 0.0f, 1.0f, 0.5f));
+    list.push_back(std::make_unique<P>(ID{ "widthDepth", 1 }, "Width Depth", 0.0f, 1.0f, 1.0f));
+    list.push_back(std::make_unique<P>(ID{ "widthMix", 1 }, "Width Mix", 0.0f, 1.0f, 0.0f));
+
+    return { list.begin(), list.end() };
 }
 
 double ShaperBloxProcessor::divisionToBeats(int index) noexcept
@@ -126,14 +164,22 @@ void ShaperBloxProcessor::prepareToPlay(double newSampleRate, int)
     smoothed.fill(1.0);
     inputEnv = 0.0f;
     audioAbove = false;
+    scopeMaxVal = 0.0f;
+    scopeCount = 0;
+
     for (int ch = 0; ch < 2; ++ch)
     {
         svfIc1[ch] = svfIc2[ch] = 0.0;
         crushAcc[ch] = 0.0;
         crushHeld[ch] = 0.0f;
+
+        pitchShifters[(size_t) ch].prepare(sampleRate);
+        reverbChannels[(size_t) ch].prepare(sampleRate, ch == 1 ? 23 : 0);
+        haasDelays[(size_t) ch].prepare((int) (0.05 * sampleRate));
     }
-    scopeMaxVal = 0.0f;
-    scopeCount = 0;
+
+    // El pitch shifter añade latencia; la declaramos para que el host la compense.
+    setLatencySamples(pitchShifters[0].getLatencySamples());
 }
 
 bool ShaperBloxProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -162,21 +208,38 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     const float volDepth = params.volDepth->load();
     const float volMix   = params.volMix->load();
 
-    const int filterType  = (int) params.filterType->load();
+    const int filterType    = (int) params.filterType->load();
     const float filterBase  = params.filterBase->load();
     const float filterDepth = params.filterDepth->load();
     const float filterRes   = params.filterRes->load();
     const float filterMix   = params.filterMix->load();
 
-    const int driveType  = (int) params.driveType->load();
+    const int driveType    = (int) params.driveType->load();
     const float driveBase  = params.driveBase->load();
     const float driveDepth = params.driveDepth->load();
     const float driveMix   = params.driveMix->load();
 
-    const int crushMode  = (int) params.crushMode->load();
+    const int crushMode    = (int) params.crushMode->load();
     const float crushBase  = params.crushBase->load();
     const float crushDepth = params.crushDepth->load();
     const float crushMix   = params.crushMix->load();
+
+    const float pitchBase  = params.pitchBase->load();
+    const float pitchDepth = params.pitchDepth->load();
+    const float pitchMix   = params.pitchMix->load();
+
+    const float revBase  = params.revBase->load();
+    const float revDepth = params.revDepth->load();
+    const float revMix   = params.revMix->load();
+
+    const float panBase  = params.panBase->load();
+    const float panDepth = params.panDepth->load();
+    const float panHaas  = params.panHaas->load();
+    const float panMix   = params.panMix->load();
+
+    const float widthBase  = params.widthBase->load();
+    const float widthDepth = params.widthDepth->load();
+    const float widthMix   = params.widthMix->load();
 
     // ---- Tempo del host ----
     double bpm = 120.0;
@@ -209,9 +272,9 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 onsets.push_back(meta.samplePosition);
     size_t nextOnset = 0;
 
-    // Parámetros del filtro precomputados para el bloque.
     const float filterQ = 0.5f + filterRes * 19.5f;
     const double k = 1.0 / (double) filterQ;
+    const double haasMaxSamples = 0.04 * sampleRate;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -242,7 +305,7 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             }
         }
 
-        // ---- Evaluación de las curvas (una vez por muestra) ----
+        // ---- Curvas (una evaluación por módulo y muestra) ----
         const double curvePhase = phase + offset;
         std::array<double, NumModules> target;
         for (int m = 0; m < NumModules; ++m)
@@ -251,7 +314,11 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         for (int m = 0; m < NumModules; ++m)
             smoothed[(size_t) m] = smoothCoeff * smoothed[(size_t) m] + (1.0 - smoothCoeff) * target[(size_t) m];
 
-        // Valores normalizados de cada módulo.
+        // ---- Valores de cada módulo ----
+        const double pitchNorm = (1.0 - pitchDepth) * pitchBase + pitchDepth * smoothed[Pitch];
+        const double semitones = (pitchNorm - 0.5) * 48.0;
+        const double ratio = std::pow(2.0, semitones / 12.0);
+
         const float volGain = (float) ((1.0 - volDepth) + volDepth * smoothed[Volume]);
         const float volFinal = (1.0f - volMix) + volMix * volGain;
 
@@ -273,11 +340,21 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         const double crushHold = crushRate ? 1.0 + 39.0 * crushNorm : 1.0;
         const double crushLevels = std::pow(2.0, crushBitsVal - 1.0);
 
-        // ---- Cadena de procesado por canal ----
-        float outL0 = 0.0f;
+        const double revNorm = (1.0 - revDepth) * revBase + revDepth * smoothed[Reverb];
+        const float revFeedback = (float) (0.70 + 0.28 * revNorm);
+
+        // ---- Cadena por canal: Pitch -> Volume -> Filter -> Drive -> Crush -> Reverb ----
+        std::array<float, 2> chOut { 0.0f, 0.0f };
         for (int ch = 0; ch < numChannels; ++ch)
         {
             float x = buffer.getSample(ch, i);
+
+            // 0) Pitch (granular)
+            if (pitchMix > 0.0f)
+            {
+                const float y = pitchShifters[(size_t) ch].process(x, ratio);
+                x = (1.0f - pitchMix) * x + pitchMix * y;
+            }
 
             // 1) Volume
             x *= volFinal;
@@ -294,14 +371,13 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 const double low = v2;
                 const double band = v1;
                 const double high = (double) x - k * v1 - v2;
-                double y = 0.0;
+                double y = low;
                 switch (filterType)
                 {
                     case 1: y = high; break;
                     case 2: y = band; break;
                     case 3: y = low + high; break;
-                    case 0:
-                    default: y = low; break;
+                    default: break;
                 }
                 x = (float) ((1.0f - filterMix) * x + filterMix * y);
             }
@@ -309,7 +385,7 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             // 3) Drive
             if (driveMix > 0.0f && driveNorm > 1e-4)
             {
-                const float wet = shapeSample(x * driveGain, driveType, (float) driveNorm) * driveMakeup;
+                const float wet = shapeSample(x * driveGain, driveType) * driveMakeup;
                 x = (1.0f - driveMix) * x + driveMix * wet;
             }
 
@@ -325,11 +401,62 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 x = (1.0f - crushMix) * x + crushMix * crushHeld[ch];
             }
 
-            buffer.setSample(ch, i, x);
-            if (ch == 0) outL0 = x;
+            // 5) Reverb (decay modulado por la curva)
+            if (revMix > 0.0f)
+            {
+                const float y = reverbChannels[(size_t) ch].process(x, revFeedback, 0.25f);
+                x = (1.0f - revMix) * x + revMix * y;
+            }
+
+            chOut[(size_t) ch] = x;
         }
 
+        // ---- Módulos estéreo: Pan (con Haas) y Width ----
+        if (numChannels == 2)
+        {
+            float L = chOut[0];
+            float R = chOut[1];
+
+            // 6) Pan + Haas: retardo de la derecha controlado por la curva.
+            if (panMix > 0.0f)
+            {
+                const double panNorm = (1.0 - panDepth) * panBase + panDepth * smoothed[Pan];
+                const double pos = panNorm * 2.0 - 1.0;          // -1 izquierda, +1 derecha
+                const double theta = (pos + 1.0) * juce::MathConstants<double>::pi / 4.0;
+                const float gL = (float) (std::sqrt(2.0) * std::cos(theta));
+                const float gR = (float) (std::sqrt(2.0) * std::sin(theta));
+
+                const double haasSamples = panHaas * smoothed[Pan] * haasMaxSamples;
+                R = haasDelays[1].process(R, haasSamples);
+
+                const float Lp = L * gL;
+                const float Rp = R * gR;
+                L = (1.0f - panMix) * L + panMix * Lp;
+                R = (1.0f - panMix) * R + panMix * Rp;
+            }
+
+            // 7) Width (Mid/Side)
+            if (widthMix > 0.0f)
+            {
+                const double widthNorm = (1.0 - widthDepth) * widthBase + widthDepth * smoothed[Width];
+                const float width = (float) (widthNorm * 2.0);
+                const float M = 0.5f * (L + R);
+                const float S = 0.5f * (L - R) * width;
+                const float Lw = M + S;
+                const float Rw = M - S;
+                L = (1.0f - widthMix) * L + widthMix * Lw;
+                R = (1.0f - widthMix) * R + widthMix * Rw;
+            }
+
+            chOut[0] = L;
+            chOut[1] = R;
+        }
+
+        for (int ch = 0; ch < numChannels; ++ch)
+            buffer.setSample(ch, i, chOut[(size_t) ch]);
+
         // ---- Visualización: máximo con signo cada 64 muestras ----
+        const float outL0 = chOut[0];
         if (std::abs(outL0) > std::abs(scopeMaxVal))
             scopeMaxVal = outL0;
         if (++scopeCount >= scopeDecimation)

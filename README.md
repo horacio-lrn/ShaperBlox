@@ -24,7 +24,20 @@ Cadena de procesado: Volume → Filter → Drive → Crush. Cada módulo tiene s
 
 Parámetros de cada módulo: `Base` (valor fijo), `Depth` (cuánto de la curva se aplica, mezclando entre Base y la curva) y `Mix` (dry/wet). Los módulos Filter, Drive y Crush empiezan en bypass (Mix = 0).
 
-Pendiente: Pitch, Liquid, Time, Noise, Reverb, Pan y Width.
+## Estado: Fase 3 (en curso)
+
+Cadena completa: Pitch → Volume → Filter → Drive → Crush → Reverb → Pan → Width.
+
+- **PitchShaper:** pitch shifter granular de dos cabezales. La curva controla la transposición entre −24 y +24 semitonos. Las curvas en rampa dan glides y las de escalón dan arpegios. Introduce latencia, que se declara al host.
+- **ReverbShaper:** reverb tipo Freeverb. La curva modula el decay.
+- **PanShaper:** paneo de potencia constante y efecto Haas (retardo de la derecha controlado por la curva).
+- **WidthShaper:** anchura Mid/Side, de 0 (mono) a 2x (expandido).
+
+Limitaciones de esta versión:
+- El pitch shifter no conserva formantes. Es la mejora pendiente.
+- El reverb no tiene ducking todavía.
+
+Pendiente: Liquid, Time y Noise.
 
 ## Compilación
 

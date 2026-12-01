@@ -481,6 +481,19 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
         { combo("Mode", "crushMode", { "Bits", "Rate", "Both" }),
           slider("Base", "crushBase"), slider("Depth", "crushDepth"), slider("Mix", "crushMix") }), true);
 
+    tabs.addTab("Pitch", juce::Colour(0xffc76bff), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Pitch], "Pitch",
+        { slider("Base (0.5 = 0 st)", "pitchBase"), slider("Depth", "pitchDepth"), slider("Mix", "pitchMix") }), true);
+
+    tabs.addTab("Reverb", juce::Colour(0xff5fd38a), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Reverb], "Reverb",
+        { slider("Decay base", "revBase"), slider("Decay depth", "revDepth"), slider("Mix", "revMix") }), true);
+
+    tabs.addTab("Pan", juce::Colour(0xffffa94d), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Pan], "Pan",
+        { slider("Base (0.5 = centro)", "panBase"), slider("Depth", "panDepth"),
+          slider("Haas amount", "panHaas"), slider("Mix", "panMix") }), true);
+
+    tabs.addTab("Width", juce::Colour(0xff4dd0e1), new ModuleTab(processor, processor.curves[ShaperBloxProcessor::Width], "Width",
+        { slider("Base (0.5 = 1x)", "widthBase"), slider("Depth", "widthDepth"), slider("Mix", "widthMix") }), true);
+
     addAndMakeVisible(tabs);
 }
 

@@ -4,13 +4,14 @@
 #include <array>
 #include <atomic>
 #include "ShapeCurve.h"
+#include "DspModules.h"
 
 class ShaperBloxProcessor : public juce::AudioProcessor
 {
 public:
     enum TimeMode { TimeHz = 0, TimeSync = 1 };
     enum TriggerMode { TriggerFree = 0, TriggerMidi = 1, TriggerAudio = 2 };
-    enum ModuleIndex { Volume = 0, Filter, Drive, Crush, NumModules };
+    enum ModuleIndex { Volume = 0, Filter, Drive, Crush, Pitch, Reverb, Pan, Width, NumModules };
 
     // Buffer circular de la señal de salida para dibujarla detrás de la curva.
     // Escritor: hilo de audio. Lector: hilo de la interfaz (valores pueden ser de muestras recientes).
@@ -94,6 +95,23 @@ private:
         std::atomic<float>* crushBase = nullptr;
         std::atomic<float>* crushDepth = nullptr;
         std::atomic<float>* crushMix = nullptr;
+
+        std::atomic<float>* pitchBase = nullptr;
+        std::atomic<float>* pitchDepth = nullptr;
+        std::atomic<float>* pitchMix = nullptr;
+
+        std::atomic<float>* revBase = nullptr;
+        std::atomic<float>* revDepth = nullptr;
+        std::atomic<float>* revMix = nullptr;
+
+        std::atomic<float>* panBase = nullptr;
+        std::atomic<float>* panDepth = nullptr;
+        std::atomic<float>* panHaas = nullptr;
+        std::atomic<float>* panMix = nullptr;
+
+        std::atomic<float>* widthBase = nullptr;
+        std::atomic<float>* widthDepth = nullptr;
+        std::atomic<float>* widthMix = nullptr;
     } params;
 
     double sampleRate = 44100.0;
@@ -107,6 +125,10 @@ private:
     double svfIc2[2] { 0.0, 0.0 };
     double crushAcc[2] { 0.0, 0.0 };
     float crushHeld[2] { 0.0f, 0.0f };
+
+    std::array<PitchShifter, 2> pitchShifters;
+    std::array<FreeverbChannel, 2> reverbChannels;
+    std::array<DelayLine, 2> haasDelays;
 
     // Acumulador para el buffer de visualización.
     float scopeMaxVal = 0.0f;
