@@ -88,9 +88,11 @@ Follow y Duck se han unido en un selector (Off / Follow / Duck) en lugar de dos 
 - **Free:** dibujo a mano alzada mientras mantienes el botón pulsado.
 - **Dup:** repite el dibujo dos veces dentro del ciclo. La copia ocupa la segunda mitad de la fase.
 
-## Velocidad del LFO por efecto
+## Temporización por efecto
 
-Cada efecto tiene su propio control **LFO rate x** (0.125x a 8x, con 1x como centro). Multiplica la velocidad global del LFO, así que puedes poner, por ejemplo, un filtro a 1x, un drive a 1.4x y un reverb a 1.6x y combinarlos a tiempos distintos. Escribe el valor exacto en el deslizador para fijar 1.4 o 1.6. Cada módulo lleva su propia fase, y el disparo (MIDI o audio) reinicia todos a la vez.
+Cada pestaña del rack tiene su propia temporización: **Time** (Hz o Sync BPM), **Division** (en modo Sync), **Rate (Hz)** (en modo Hz), **Trigger** (Free, MIDI o Audio) y **Trig thr** (umbral del disparo por audio). Así puedes combinar efectos a tiempos distintos, por ejemplo un filtro a 1 bar y un drive a 1/6 de Hz. Offset, Phase y Smooth siguen siendo globales. El disparo MIDI o audio reinicia solo los módulos que lo tienen configurado.
+
+Los presets antiguos pierden la temporización global anterior y usan los valores por defecto de cada pestaña.
 
 ## Orden del rack
 

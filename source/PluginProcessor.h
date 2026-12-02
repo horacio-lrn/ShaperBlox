@@ -99,11 +99,6 @@ private:
         std::atomic<float>* offset = nullptr;
         std::atomic<float>* phase = nullptr;
         std::atomic<float>* smooth = nullptr;
-        std::atomic<float>* rate = nullptr;
-        std::atomic<float>* division = nullptr;
-        std::atomic<float>* timeMode = nullptr;
-        std::atomic<float>* trigger = nullptr;
-        std::atomic<float>* threshold = nullptr;
 
         std::atomic<float>* volDepth = nullptr;
         std::atomic<float>* volMix = nullptr;
@@ -185,7 +180,11 @@ private:
         std::atomic<float>* mode = nullptr;   // 0 Off, 1 Follow, 2 Duck
         std::atomic<float>* on = nullptr;     // módulo activado
         std::atomic<float>* added = nullptr;  // efecto añadido al rack
-        std::atomic<float>* rate = nullptr;   // multiplicador de velocidad del LFO del módulo
+        std::atomic<float>* rate = nullptr;   // velocidad en Hz (modo Hz)
+        std::atomic<float>* tmode = nullptr;  // 0 Hz, 1 Sync BPM
+        std::atomic<float>* div = nullptr;    // división (modo Sync)
+        std::atomic<float>* trig = nullptr;   // 0 Free, 1 MIDI, 2 Audio
+        std::atomic<float>* tthr = nullptr;   // umbral del disparo por audio (dB)
     };
     struct EnvBlock
     {
@@ -206,7 +205,7 @@ private:
     // Valor final de cada módulo (curva suavizada + seguidor de envolvente).
     std::array<double, NumModules> smoothed { 1.0, 1.0, 1.0, 1.0 };
     float inputEnv = 0.0f;
-    bool audioAbove = false;
+    std::array<bool, NumModules> audioAboveM {};
 
     // Estado de los módulos por canal (estéreo).
     double svfIc1[2] { 0.0, 0.0 };

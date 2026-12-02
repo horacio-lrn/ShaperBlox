@@ -393,6 +393,12 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     // Controles del seguidor de envolvente, comunes a todos los módulos.
     auto allControls = controls;
     const auto prefix = envPrefixFor(name);
+    // Temporización y disparo propios de este módulo.
+    allControls.push_back({ "Time", prefix + "TMode", true, { "Hz", "Sync BPM" } });
+    allControls.push_back({ "Division", prefix + "Div", true, { "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" } });
+    allControls.push_back({ "Rate (Hz)", prefix + "Rate", false, {} });
+    allControls.push_back({ "Trigger", prefix + "Trig", true, { "Free", "MIDI", "Audio" } });
+    allControls.push_back({ "Trig thr", prefix + "TThr", false, {} });
     allControls.push_back({ "Env mode", prefix + "EMode", true, { "Off", "Follow", "Duck" } });
     allControls.push_back({ "Attack", prefix + "Atk", false, {} });
     allControls.push_back({ "Hold", prefix + "Hold", false, {} });
@@ -400,7 +406,6 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     allControls.push_back({ "Threshold", prefix + "Thr", false, {} });
     allControls.push_back({ "Sensitivity", prefix + "Sens", false, {} });
     allControls.push_back({ "Env amount", prefix + "EAmt", false, {} });
-    allControls.push_back({ "LFO rate x", prefix + "Rate", false, {} });
 
     // Interruptor de activación del módulo.
     addAndMakeVisible(onButton);
@@ -700,30 +705,12 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
         addAndMakeVisible(l);
     };
 
-    addSlider(rateSlider, rateLabel, "Rate (Hz)");
-    addSlider(thresholdSlider, thresholdLabel, "Threshold");
     addSlider(offsetSlider, offsetLabel, "Offset");
     addSlider(phaseSlider, phaseLabel, "Phase");
     addSlider(smoothSlider, smoothLabel, "Smooth");
-    addCombo(timeModeBox, timeModeLabel, "Time");
-    addCombo(divisionBox, divisionLabel, "Division");
-    addCombo(triggerBox, triggerLabel, "Trigger");
-
-    timeModeBox.addItem("Hz", 1);
-    timeModeBox.addItem("Sync BPM", 2);
-    divisionBox.addItemList({ "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" }, 1);
-    triggerBox.addItem("Free", 1);
-    triggerBox.addItem("MIDI", 2);
-    triggerBox.addItem("Audio", 3);
-
-    rateAtt      = std::make_unique<SliderAtt>(processor.apvts, "rate", rateSlider);
-    thresholdAtt = std::make_unique<SliderAtt>(processor.apvts, "threshold", thresholdSlider);
     offsetAtt    = std::make_unique<SliderAtt>(processor.apvts, "offset", offsetSlider);
     phaseAtt     = std::make_unique<SliderAtt>(processor.apvts, "phase", phaseSlider);
     smoothAtt    = std::make_unique<SliderAtt>(processor.apvts, "smooth", smoothSlider);
-    timeModeAtt  = std::make_unique<ComboAtt>(processor.apvts, "timeMode", timeModeBox);
-    divisionAtt  = std::make_unique<ComboAtt>(processor.apvts, "division", divisionBox);
-    triggerAtt   = std::make_unique<ComboAtt>(processor.apvts, "trigger", triggerBox);
 
     // ---- Ganancias, mezcla maestra, compresor, CPU y presets ----
     addSlider(inGainSlider, inGainLabel, "Input");
@@ -997,16 +984,9 @@ void ShaperBloxEditor::resized()
     cell(rc, compMakeupLabel, compMakeupSlider, 140);
     area.removeFromTop(4);
 
-    // Temporización: dos filas.
-    auto r1 = area.removeFromTop(30);
-    auto place = [](juce::Rectangle<int>& r, juce::Component& c, int w) { c.setBounds(r.removeFromLeft(w).reduced(4, 2)); };
-    place(r1, timeModeBox, 140);
-    place(r1, divisionBox, 140);
-    place(r1, triggerBox, 140);
-    place(r1, rateSlider, 220);
-    place(r1, thresholdSlider, 200);
-
+    // Temporización global (Offset, Phase, Smooth). Sync, división, Rate y Trigger van en cada pestaña.
     auto r2 = area.removeFromTop(30);
+    auto place = [](juce::Rectangle<int>& r, juce::Component& c, int w) { c.setBounds(r.removeFromLeft(w).reduced(4, 2)); };
     place(r2, offsetSlider, 260);
     place(r2, phaseSlider, 260);
     place(r2, smoothSlider, 300);

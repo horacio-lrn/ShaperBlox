@@ -127,15 +127,12 @@ private:
 
     // Temporización compartida por todos los módulos.
     juce::Label timeLabel;
-    juce::ComboBox timeModeBox, divisionBox, triggerBox;
-    juce::Slider rateSlider, thresholdSlider, offsetSlider, phaseSlider, smoothSlider;
-    juce::Label rateLabel, thresholdLabel, offsetLabel, phaseLabel, smoothLabel;
-    juce::Label timeModeLabel, divisionLabel, triggerLabel;
+    juce::Slider offsetSlider, phaseSlider, smoothSlider;
+    juce::Label offsetLabel, phaseLabel, smoothLabel;
 
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAtt = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-    std::unique_ptr<SliderAtt> rateAtt, thresholdAtt, offsetAtt, phaseAtt, smoothAtt;
-    std::unique_ptr<ComboAtt> timeModeAtt, divisionAtt, triggerAtt;
+    std::unique_ptr<SliderAtt> offsetAtt, phaseAtt, smoothAtt;
 
     // Ganancias, mezcla maestra, compresor, CPU y presets.
     juce::Slider inGainSlider, outGainSlider, masterMixSlider;

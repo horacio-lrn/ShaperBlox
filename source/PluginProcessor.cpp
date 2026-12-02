@@ -45,11 +45,6 @@ ShaperBloxProcessor::ShaperBloxProcessor()
     params.offset    = apvts.getRawParameterValue("offset");
     params.phase     = apvts.getRawParameterValue("phase");
     params.smooth    = apvts.getRawParameterValue("smooth");
-    params.rate      = apvts.getRawParameterValue("rate");
-    params.division  = apvts.getRawParameterValue("division");
-    params.timeMode  = apvts.getRawParameterValue("timeMode");
-    params.trigger   = apvts.getRawParameterValue("trigger");
-    params.threshold = apvts.getRawParameterValue("threshold");
 
     params.volDepth = apvts.getRawParameterValue("amount");
     params.volMix   = apvts.getRawParameterValue("mix");
@@ -133,7 +128,11 @@ ShaperBloxProcessor::ShaperBloxProcessor()
         e.mode = apvts.getRawParameterValue(p + "EMode");
         e.on   = apvts.getRawParameterValue(p + "On");
         e.added = apvts.getRawParameterValue(p + "Added");
-        e.rate = apvts.getRawParameterValue(p + "Rate");
+        e.rate  = apvts.getRawParameterValue(p + "Rate");
+        e.tmode = apvts.getRawParameterValue(p + "TMode");
+        e.div   = apvts.getRawParameterValue(p + "Div");
+        e.trig  = apvts.getRawParameterValue(p + "Trig");
+        e.tthr  = apvts.getRawParameterValue(p + "TThr");
     }
 }
 
@@ -149,15 +148,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
     list.push_back(std::make_unique<P>(ID{ "offset", 1 }, "Offset", 0.0f, 1.0f, 0.0f));
     list.push_back(std::make_unique<P>(ID{ "phase", 1 }, "Phase", 0.0f, 1.0f, 0.0f));
     list.push_back(std::make_unique<P>(ID{ "smooth", 1 }, "Smooth", 0.0f, 1.0f, 0.0f));
-    list.push_back(std::make_unique<P>(ID{ "rate", 1 }, "Rate (Hz)",
-        juce::NormalisableRange<float>(0.01f, 50.0f, 0.0f, 0.3f), 1.0f));
-    list.push_back(std::make_unique<C>(ID{ "division", 1 }, "Division",
-        juce::StringArray{ "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" }, 4));
-    list.push_back(std::make_unique<C>(ID{ "timeMode", 1 }, "Time Mode",
-        juce::StringArray{ "Hz", "Sync" }, 0));
-    list.push_back(std::make_unique<C>(ID{ "trigger", 1 }, "Trigger",
-        juce::StringArray{ "Free", "MIDI", "Audio" }, 0));
-    list.push_back(std::make_unique<P>(ID{ "threshold", 1 }, "Threshold (dB)", -60.0f, 0.0f, -20.0f));
 
     // ---- Volume ----
     list.push_back(std::make_unique<P>(ID{ "amount", 1 }, "Volume Depth", 0.0f, 1.0f, 1.0f));
@@ -243,12 +233,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
         list.push_back(std::make_unique<P>(ID{ p + "Thr", 1 }, "Env Threshold", 0.0f, 1.0f, 0.6f));
         list.push_back(std::make_unique<P>(ID{ p + "Sens", 1 }, "Env Sensitivity", 0.0f, 1.0f, 0.5f));
         list.push_back(std::make_unique<P>(ID{ p + "EAmt", 1 }, "Env Amount", 0.0f, 1.0f, 1.0f));
-        // Velocidad del LFO de este módulo: multiplica la velocidad global (0.125x a 8x, centro en 1x).
-        list.push_back(std::make_unique<P>(ID{ p + "Rate", 1 }, "LFO Rate",
-            juce::NormalisableRange<float>(0.125f, 8.0f,
-                [](float a, float b, float v) { return a * std::pow(b / a, v); },
-                [](float a, float b, float v) { return std::log(v / a) / std::log(b / a); }),
-            1.0f));
+        // Temporización y disparo propios de cada módulo.
+        list.push_back(std::make_unique<C>(ID{ p + "TMode", 1 }, "Time Mode",
+            juce::StringArray{ "Hz", "Sync" }, 0));
+        list.push_back(std::make_unique<C>(ID{ p + "Div", 1 }, "Division",
+            juce::StringArray{ "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" }, 4));
+        list.push_back(std::make_unique<P>(ID{ p + "Rate", 1 }, "Rate (Hz)",
+            juce::NormalisableRange<float>(0.01f, 50.0f, 0.0f, 0.3f), 1.0f));
+        list.push_back(std::make_unique<C>(ID{ p + "Trig", 1 }, "Trigger",
+            juce::StringArray{ "Free", "MIDI", "Audio" }, 0));
+        list.push_back(std::make_unique<P>(ID{ p + "TThr", 1 }, "Trigger Threshold (dB)", -60.0f, 0.0f, -20.0f));
     }
 
     // ---- Globales y compresor ----
@@ -287,7 +281,7 @@ void ShaperBloxProcessor::prepareToPlay(double newSampleRate, int)
     compEnv = 0.0;
     envState.fill(EnvState {});
     inputEnv = 0.0f;
-    audioAbove = false;
+    audioAboveM.fill(false);
     scopeMaxVal = 0.0f;
     scopeCount = 0;
 
@@ -334,11 +328,6 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     const double offset     = params.offset->load();
     const double startPhase = params.phase->load();
     const float smooth      = params.smooth->load();
-    const int timeMode      = (int) params.timeMode->load();
-    const int trigger       = (int) params.trigger->load();
-    const double rate       = params.rate->load();
-    const double beatsPerCycle = divisionToBeats((int) params.division->load());
-    const float thresholdLin = juce::Decibels::decibelsToGain(params.threshold->load());
 
     const float volDepth = params.volDepth->load();
     const float volMix   = params.volMix->load() * onFlag(Volume);
@@ -436,29 +425,37 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
     }
 
-    const double phaseIncrement = (timeMode == TimeSync && bpm > 0.0)
-        ? bpm / (60.0 * beatsPerCycle * sampleRate)
-        : rate / sampleRate;
-
-    // Multiplicador de velocidad de cada módulo (leído una vez por bloque).
-    std::array<double, NumModules> rateMul {};
+    // Temporización y disparo de cada módulo (leídos una vez por bloque).
+    std::array<double, NumModules> incM {};
+    std::array<int, NumModules> trigM {};
+    std::array<float, NumModules> thrM {};
+    bool anyMidi = false, anyAudio = false;
     for (int m = 0; m < NumModules; ++m)
-        rateMul[(size_t) m] = envParams[(size_t) m].rate ? (double) envParams[(size_t) m].rate->load() : 1.0;
+    {
+        const auto& e = envParams[(size_t) m];
+        const bool wantSync = e.tmode && e.tmode->load() > 0.5f;
+        const bool sync = wantSync && bpm > 0.0;
+        const double beats = divisionToBeats((int) e.div->load());
+        incM[(size_t) m] = sync ? bpm / (60.0 * beats * sampleRate) : (double) e.rate->load() / sampleRate;
+        trigM[(size_t) m] = (int) e.trig->load();
+        thrM[(size_t) m] = juce::Decibels::decibelsToGain(e.tthr->load());
+        anyMidi  |= trigM[(size_t) m] == TriggerMidi;
+        anyAudio |= trigM[(size_t) m] == TriggerAudio;
 
-    if (timeMode == TimeSync && hasPpq && trigger == TriggerFree)
-        for (int m = 0; m < NumModules; ++m)
-            modPhase[(size_t) m] = std::fmod(ppq / beatsPerCycle * rateMul[(size_t) m], 1.0);
+        if (wantSync && hasPpq && trigM[(size_t) m] == TriggerFree)
+            modPhase[(size_t) m] = std::fmod(ppq / beats, 1.0);
+    }
 
     const double tau = smooth * 0.1;
     const double smoothCoeff = tau > 0.0 ? std::exp(-1.0 / (tau * sampleRate)) : 0.0;
 
     // ---- Note-on MIDI ----
     std::vector<int> onsets;
-    if (trigger == TriggerMidi)
+    if (anyMidi)
         for (const auto meta : midi)
             if (meta.getMessage().isNoteOn())
                 onsets.push_back(meta.samplePosition);
-    size_t nextOnset = 0;
+    std::array<size_t, NumModules> nextOnset {};
 
     // Orden de procesado del rack (leído una vez por bloque).
     const auto order = getChainOrder();
@@ -469,30 +466,37 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
 
     for (int i = 0; i < numSamples; ++i)
     {
-        // ---- Disparo ----
-        if (trigger == TriggerMidi)
-        {
-            while (nextOnset < onsets.size() && onsets[nextOnset] <= i)
-            {
-                modPhase.fill(startPhase);
-                ++nextOnset;
-            }
-        }
-        else if (trigger == TriggerAudio)
+        // ---- Disparo (por módulo) ----
+        if (anyMidi)
+            for (size_t m = 0; m < (size_t) NumModules; ++m)
+                if (trigM[m] == TriggerMidi)
+                    while (nextOnset[m] < onsets.size() && onsets[nextOnset[m]] <= i)
+                    {
+                        modPhase[m] = startPhase;
+                        ++nextOnset[m];
+                    }
+
+        if (anyAudio)
         {
             float level = 0.0f;
             for (int ch = 0; ch < numChannels; ++ch)
                 level = juce::jmax(level, std::abs(buffer.getSample(ch, i)));
             inputEnv = juce::jmax(level, inputEnv * 0.9995f);
 
-            if (!audioAbove && inputEnv > thresholdLin)
+            for (size_t m = 0; m < (size_t) NumModules; ++m)
             {
-                audioAbove = true;
-                modPhase.fill(startPhase);
-            }
-            else if (audioAbove && inputEnv < thresholdLin * 0.5f)
-            {
-                audioAbove = false;
+                if (trigM[m] != TriggerAudio)
+                    continue;
+                const float thr = thrM[m];
+                if (!audioAboveM[m] && inputEnv > thr)
+                {
+                    audioAboveM[m] = true;
+                    modPhase[m] = startPhase;
+                }
+                else if (audioAboveM[m] && inputEnv < thr * 0.5f)
+                {
+                    audioAboveM[m] = false;
+                }
             }
         }
 
@@ -791,7 +795,7 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         // ---- Avance de fase ----
         for (size_t m = 0; m < (size_t) NumModules; ++m)
         {
-            modPhase[m] += phaseIncrement * rateMul[m];
+            modPhase[m] += incM[m];
             modPhase[m] -= std::floor(modPhase[m]);
         }
     }
