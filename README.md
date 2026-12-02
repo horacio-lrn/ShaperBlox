@@ -88,6 +88,10 @@ Follow y Duck se han unido en un selector (Off / Follow / Duck) en lugar de dos 
 - **Free:** dibujo a mano alzada mientras mantienes el botón pulsado.
 - **Dup:** repite el dibujo dos veces dentro del ciclo. La copia ocupa la segunda mitad de la fase.
 
+## Velocidad del LFO por efecto
+
+Cada efecto tiene su propio control **LFO rate x** (0.125x a 8x, con 1x como centro). Multiplica la velocidad global del LFO, así que puedes poner, por ejemplo, un filtro a 1x, un drive a 1.4x y un reverb a 1.6x y combinarlos a tiempos distintos. Escribe el valor exacto en el deslizador para fijar 1.4 o 1.6. Cada módulo lleva su propia fase, y el disparo (MIDI o audio) reinicia todos a la vez.
+
 ## Orden del rack
 
 Arrastra un efecto en la barra del rack para cambiar el orden en que se procesa. El orden se guarda con el preset.

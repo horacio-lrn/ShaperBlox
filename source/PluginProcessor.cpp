@@ -133,6 +133,7 @@ ShaperBloxProcessor::ShaperBloxProcessor()
         e.mode = apvts.getRawParameterValue(p + "EMode");
         e.on   = apvts.getRawParameterValue(p + "On");
         e.added = apvts.getRawParameterValue(p + "Added");
+        e.rate = apvts.getRawParameterValue(p + "Rate");
     }
 }
 
@@ -242,6 +243,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
         list.push_back(std::make_unique<P>(ID{ p + "Thr", 1 }, "Env Threshold", 0.0f, 1.0f, 0.6f));
         list.push_back(std::make_unique<P>(ID{ p + "Sens", 1 }, "Env Sensitivity", 0.0f, 1.0f, 0.5f));
         list.push_back(std::make_unique<P>(ID{ p + "EAmt", 1 }, "Env Amount", 0.0f, 1.0f, 1.0f));
+        // Velocidad del LFO de este módulo: multiplica la velocidad global (0.125x a 8x, centro en 1x).
+        list.push_back(std::make_unique<P>(ID{ p + "Rate", 1 }, "LFO Rate",
+            juce::NormalisableRange<float>(0.125f, 8.0f,
+                [](float a, float b, float v) { return a * std::pow(b / a, v); },
+                [](float a, float b, float v) { return std::log(v / a) / std::log(b / a); }),
+            1.0f));
     }
 
     // ---- Globales y compresor ----
@@ -274,6 +281,7 @@ void ShaperBloxProcessor::prepareToPlay(double newSampleRate, int)
 {
     sampleRate = newSampleRate;
     phase = (double) params.phase->load();
+    modPhase.fill(phase);
     smoothed.fill(1.0);
     curveSmooth.fill(1.0);
     compEnv = 0.0;
@@ -428,12 +436,18 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
     }
 
-    double phaseIncrement = (timeMode == TimeSync && bpm > 0.0)
+    const double phaseIncrement = (timeMode == TimeSync && bpm > 0.0)
         ? bpm / (60.0 * beatsPerCycle * sampleRate)
         : rate / sampleRate;
 
+    // Multiplicador de velocidad de cada módulo (leído una vez por bloque).
+    std::array<double, NumModules> rateMul {};
+    for (int m = 0; m < NumModules; ++m)
+        rateMul[(size_t) m] = envParams[(size_t) m].rate ? (double) envParams[(size_t) m].rate->load() : 1.0;
+
     if (timeMode == TimeSync && hasPpq && trigger == TriggerFree)
-        phase = std::fmod(ppq / beatsPerCycle, 1.0);
+        for (int m = 0; m < NumModules; ++m)
+            modPhase[(size_t) m] = std::fmod(ppq / beatsPerCycle * rateMul[(size_t) m], 1.0);
 
     const double tau = smooth * 0.1;
     const double smoothCoeff = tau > 0.0 ? std::exp(-1.0 / (tau * sampleRate)) : 0.0;
@@ -460,7 +474,7 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         {
             while (nextOnset < onsets.size() && onsets[nextOnset] <= i)
             {
-                phase = startPhase;
+                modPhase.fill(startPhase);
                 ++nextOnset;
             }
         }
@@ -474,7 +488,7 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             if (!audioAbove && inputEnv > thresholdLin)
             {
                 audioAbove = true;
-                phase = startPhase;
+                modPhase.fill(startPhase);
             }
             else if (audioAbove && inputEnv < thresholdLin * 0.5f)
             {
@@ -483,10 +497,9 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
 
         // ---- Curvas (una evaluación por módulo y muestra) ----
-        const double curvePhase = phase + offset;
         std::array<double, NumModules> target;
         for (int m = 0; m < NumModules; ++m)
-            target[(size_t) m] = curves[(size_t) m].evaluate(curvePhase);
+            target[(size_t) m] = curves[(size_t) m].evaluate(modPhase[(size_t) m] + offset);
 
         // Entrada en seco (para Master Dry/Wet) y nivel de entrada del seguidor.
         for (int ch = 0; ch < numChannels; ++ch)
@@ -776,8 +789,11 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
 
         // ---- Avance de fase ----
-        phase += phaseIncrement;
-        phase -= std::floor(phase);
+        for (size_t m = 0; m < (size_t) NumModules; ++m)
+        {
+            modPhase[m] += phaseIncrement * rateMul[m];
+            modPhase[m] -= std::floor(modPhase[m]);
+        }
     }
 
     // Carga de CPU: tiempo de proceso frente al tiempo real que dura el bloque.

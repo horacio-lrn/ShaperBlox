@@ -171,6 +171,8 @@ private:
 
     double sampleRate = 44100.0;
     double phase = 0.0;
+    // Fase propia de cada módulo: cada uno puede ir a su propia velocidad.
+    std::array<double, NumModules> modPhase {};
     // Seguidor de envolvente: parámetros, valores ya convertidos al bloque y estado por módulo.
     struct EnvParams
     {
@@ -183,6 +185,7 @@ private:
         std::atomic<float>* mode = nullptr;   // 0 Off, 1 Follow, 2 Duck
         std::atomic<float>* on = nullptr;     // módulo activado
         std::atomic<float>* added = nullptr;  // efecto añadido al rack
+        std::atomic<float>* rate = nullptr;   // multiplicador de velocidad del LFO del módulo
     };
     struct EnvBlock
     {

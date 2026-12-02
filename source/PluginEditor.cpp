@@ -400,6 +400,7 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     allControls.push_back({ "Threshold", prefix + "Thr", false, {} });
     allControls.push_back({ "Sensitivity", prefix + "Sens", false, {} });
     allControls.push_back({ "Env amount", prefix + "EAmt", false, {} });
+    allControls.push_back({ "LFO rate x", prefix + "Rate", false, {} });
 
     // Interruptor de activación del módulo.
     addAndMakeVisible(onButton);
