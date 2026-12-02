@@ -96,6 +96,19 @@ Cada pestaña del rack tiene su propia temporización: **Time** (Hz o Sync BPM),
 
 Los presets antiguos pierden la temporización global anterior y usan los valores por defecto de cada pestaña.
 
+## Anti-Click (transiciones suaves)
+
+Controles en la fila del compresor: interruptor **Anti-click** (activado por defecto), **Smoothing** (Low 0.5 ms, Medium 2 ms, High 5 ms o Custom) y **Custom ms** (0.05 a 50 ms).
+
+Qué hace:
+- **Limitación de pendiente de cada curva:** la señal que llega al efecto no puede cambiar más de un tiempo fijo por muestra. Así un salto de la curva se convierte en una rampa corta. La curva dibujada no cambia. Los cambios pequeños pasan sin tocar, así que el suavizado actúa solo donde hay discontinuidades.
+- **Fundido de entrada y salida de cada módulo:** al activar, desactivar, añadir o quitar un efecto, su señal se funde durante el mismo tiempo.
+- **Micro-fundido en TimeShaper:** en los saltos de lectura (inicio y fin de bucle, cambio de loop, reinicio de posición) la lectura anterior se funde con la nueva.
+
+Lo que no toca: la señal completa (no hay fade general), los transitorios, las formas cuadradas del LFO (a Low y Medium son de milisegundos), la fase y el BPM.
+
+Limitación: los cambios de Dry/Wet interno de un módulo siguen aplicándose por bloque. Si los automatizas de forma brusca, puede oírse un pequeño salto.
+
 ## Orden del rack
 
 Arrastra un efecto en la barra del rack para cambiar el orden en que se procesa. El orden se guarda con el preset.

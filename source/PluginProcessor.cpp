@@ -105,6 +105,9 @@ ShaperBloxProcessor::ShaperBloxProcessor()
     params.outGain   = apvts.getRawParameterValue("outGain");
     params.masterMix = apvts.getRawParameterValue("masterMix");
     params.compOn    = apvts.getRawParameterValue("compOn");
+    params.acOn      = apvts.getRawParameterValue("acOn");
+    params.acMode    = apvts.getRawParameterValue("acMode");
+    params.acMs      = apvts.getRawParameterValue("acMs");
     params.compThr   = apvts.getRawParameterValue("compThr");
     params.compRatio = apvts.getRawParameterValue("compRatio");
     params.compAtk   = apvts.getRawParameterValue("compAtk");
@@ -151,6 +154,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
     list.push_back(std::make_unique<C>(ID{ "trigger", 1 }, "Trigger",
         juce::StringArray{ "Free", "MIDI", "Audio" }, 0));
     list.push_back(std::make_unique<P>(ID{ "threshold", 1 }, "Threshold (dB)", -60.0f, 0.0f, -20.0f));
+
+    // ---- Anti-Click ----
+    list.push_back(std::make_unique<juce::AudioParameterBool>(ID{ "acOn", 1 }, "Anti-Click", true));
+    list.push_back(std::make_unique<C>(ID{ "acMode", 1 }, "Anti-Click Mode",
+        juce::StringArray{ "Low", "Medium", "High", "Custom" }, 1));
+    list.push_back(std::make_unique<P>(ID{ "acMs", 1 }, "Anti-Click Custom (ms)",
+        juce::NormalisableRange<float>(0.05f, 50.0f, 0.0f, 0.3f), 2.0f));
 
     // ---- Volume ----
     list.push_back(std::make_unique<P>(ID{ "amount", 1 }, "Volume Depth", 0.0f, 1.0f, 1.0f));
@@ -278,6 +288,8 @@ void ShaperBloxProcessor::prepareToPlay(double newSampleRate, int)
     modPhase.fill(phase);
     smoothed.fill(1.0);
     curveSmooth.fill(1.0);
+    slewVal.fill(1.0);
+    fadeGain.fill(0.0);
     compEnv = 0.0;
     envState.fill(EnvState {});
     inputEnv = 0.0f;
@@ -324,6 +336,21 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         return (e.on->load() > 0.5f && e.added->load() > 0.5f) ? 1.0f : 0.0f;
     };
 
+    // Destino de fundido de cada módulo (1 = añadido y activado).
+    std::array<double, NumModules> onTarget {};
+    for (int m = 0; m < NumModules; ++m)
+        onTarget[(size_t) m] = onFlag(m);
+
+    // ---- Anti-Click ----
+    const bool acOn = params.acOn->load() > 0.5f;
+    const int acMode = (int) params.acMode->load();
+    const double acMs = acMode == 0 ? 0.5 : acMode == 1 ? 2.0 : acMode == 2 ? 5.0 : (double) params.acMs->load();
+    const double acSamples = acOn ? juce::jmax(1.0, acMs * 0.001 * sampleRate) : 1.0;
+    const double slewStep = 1.0 / acSamples;     // cambio máximo por muestra (curvas en rango 0..1)
+    const int acFadeLen = acOn ? (int) acSamples : 0;
+    for (auto& te : timeEngines)
+        te.fadeLen = acFadeLen;
+
     // ---- Parámetros del bloque ----
     const double offset     = params.offset->load();
     const double startPhase = params.phase->load();
@@ -332,57 +359,57 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     const float thresholdLin = juce::Decibels::decibelsToGain(params.threshold->load());
 
     const float volDepth = params.volDepth->load();
-    const float volMix   = params.volMix->load() * onFlag(Volume);
+    const float volMix   = params.volMix->load();
 
     const int filterType    = (int) params.filterType->load();
     const float filterBase  = params.filterBase->load();
     const float filterDepth = params.filterDepth->load();
     const float filterRes   = params.filterRes->load();
-    const float filterMix   = params.filterMix->load() * onFlag(Filter);
+    const float filterMix   = params.filterMix->load();
 
     const int driveType    = (int) params.driveType->load();
     const float driveBase  = params.driveBase->load();
     const float driveDepth = params.driveDepth->load();
-    const float driveMix   = params.driveMix->load() * onFlag(Drive);
+    const float driveMix   = params.driveMix->load();
 
     const int crushMode    = (int) params.crushMode->load();
     const float crushBase  = params.crushBase->load();
     const float crushDepth = params.crushDepth->load();
-    const float crushMix   = params.crushMix->load() * onFlag(Crush);
+    const float crushMix   = params.crushMix->load();
 
     const float pitchBase  = params.pitchBase->load();
     const float pitchDepth = params.pitchDepth->load();
-    const float pitchMix   = params.pitchMix->load() * onFlag(Pitch);
+    const float pitchMix   = params.pitchMix->load();
 
     const float revBase  = params.revBase->load();
     const float revDepth = params.revDepth->load();
-    const float revMix   = params.revMix->load() * onFlag(Reverb);
+    const float revMix   = params.revMix->load();
 
     const float panBase  = params.panBase->load();
     const float panDepth = params.panDepth->load();
     const float panHaas  = params.panHaas->load();
-    const float panMix   = params.panMix->load() * onFlag(Pan);
+    const float panMix   = params.panMix->load();
 
     const float widthBase  = params.widthBase->load();
     const float widthDepth = params.widthDepth->load();
-    const float widthMix   = params.widthMix->load() * onFlag(Width);
+    const float widthMix   = params.widthMix->load();
 
     const int liqType    = (int) params.liqType->load();
     const float liqBase  = params.liqBase->load();
     const float liqDepth = params.liqDepth->load();
     const float liqFb    = params.liqFb->load();
-    const float liqMix   = params.liqMix->load() * onFlag(LiquidShaper);
+    const float liqMix   = params.liqMix->load();
 
     const int tmMode    = (int) params.tmMode->load();
     const float tmBase  = params.tmBase->load();
     const float tmDepth = params.tmDepth->load();
     const float tmSlice = params.tmSlice->load();
-    const float tmMix   = params.tmMix->load() * onFlag(TimeShaper);
+    const float tmMix   = params.tmMix->load();
 
     const int nzType   = (int) params.nzType->load();
     const float nzBase = params.nzBase->load();
     const float nzDepth = params.nzDepth->load();
-    const float nzMix  = params.nzMix->load() * onFlag(NoiseShaper);
+    const float nzMix  = params.nzMix->load();
 
     // Ganancias, compresor y mezcla maestra, convertidos una vez por bloque.
     const float inGainLin = juce::Decibels::decibelsToGain(params.inGain->load());
@@ -541,7 +568,13 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 s.env += (envTarget - s.env) * d.releaseCoeff;
             }
 
-            smoothed[mi] = applyFollower(curveSmooth[mi], s.env, d.mode, d.amount);
+            const double target01 = applyFollower(curveSmooth[mi], s.env, d.mode, d.amount);
+            // Anti-Click: la curva aplicada cambia como mucho slewStep por muestra. La curva dibujada no cambia.
+            if (acOn)
+                slewVal[mi] += juce::jlimit(-slewStep, slewStep, target01 - slewVal[mi]);
+            else
+                slewVal[mi] = target01;
+            smoothed[mi] = slewVal[mi];
         }
 
         // ---- Valores de cada módulo ----
@@ -711,6 +744,15 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         {
             const int m = order[(size_t) step];
 
+            // Fundido de entrada/salida del módulo: evita clicks al activar, desactivar, añadir o quitar.
+            auto& fg = fadeGain[(size_t) m];
+            const double fgTarget = onTarget[(size_t) m];
+            if (fg != fgTarget)
+                fg = fgTarget > fg ? juce::jmin(fgTarget, fg + slewStep) : juce::jmax(fgTarget, fg - slewStep);
+            if (fg <= 0.0)
+                continue;
+            const std::array<float, 2> fadePre = chOut;
+
             if (m == Pan)
             {
                 if (numChannels == 2 && panMix > 0.0f)
@@ -762,6 +804,10 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 for (int ch = 0; ch < numChannels; ++ch)
                     chOut[(size_t) ch] = processChannel(m, ch, chOut[(size_t) ch]);
             }
+
+            if (fg < 1.0)
+                for (int ch = 0; ch < numChannels; ++ch)
+                    chOut[(size_t) ch] = fadePre[(size_t) ch] + (chOut[(size_t) ch] - fadePre[(size_t) ch]) * (float) fg;
         }
 
         // ---- Compresor sobre la salida de la cadena ----

@@ -147,6 +147,15 @@ private:
     std::unique_ptr<SliderAtt> inGainAtt, outGainAtt, masterMixAtt, compThrAtt, compRatioAtt,
                                compAtkAtt, compRelAtt, compMakeupAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> compOnAtt;
+
+    // Anti-Click: interruptor, nivel y tiempo personalizado.
+    juce::ToggleButton acOnButton { "Anti-click" };
+    juce::ComboBox acModeBox;
+    juce::Slider acMsSlider;
+    juce::Label acModeLabel, acMsLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> acOnAtt;
+    std::unique_ptr<ComboAtt> acModeAtt;
+    std::unique_ptr<SliderAtt> acMsAtt;
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::TextButton addButton { "+ Add effect" }, removeButton { "Remove effect" };

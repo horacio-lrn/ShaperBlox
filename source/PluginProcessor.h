@@ -164,12 +164,18 @@ private:
         std::atomic<float>* compAtk = nullptr;
         std::atomic<float>* compRel = nullptr;
         std::atomic<float>* compMakeup = nullptr;
+        std::atomic<float>* acOn = nullptr;
+        std::atomic<float>* acMode = nullptr;
+        std::atomic<float>* acMs = nullptr;
     } params;
 
     double sampleRate = 44100.0;
     double phase = 0.0;
     // Fase propia de cada módulo: cada uno puede ir a su propia velocidad.
     std::array<double, NumModules> modPhase {};
+    // Anti-Click: curva aplicada tras la limitación de pendiente, y fundido de entrada/salida de cada módulo.
+    std::array<double, NumModules> slewVal {};
+    std::array<double, NumModules> fadeGain {};
     // Seguidor de envolvente: parámetros, valores ya convertidos al bloque y estado por módulo.
     struct EnvParams
     {

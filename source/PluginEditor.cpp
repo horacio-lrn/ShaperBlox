@@ -682,7 +682,7 @@ private:
 ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
-    setSize(860, 830);
+    setSize(860, 900);
     setWantsKeyboardFocus(true);
 
     // ---- Temporización global ----
@@ -728,6 +728,10 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     addSlider(compRelSlider, compRelLabel, "Rel");
     addSlider(compMakeupSlider, compMakeupLabel, "Makeup");
     addAndMakeVisible(compOnButton);
+    addAndMakeVisible(acOnButton);
+    addCombo(acModeBox, acModeLabel, "Smoothing");
+    acModeBox.addItemList({ "Low", "Medium", "High", "Custom" }, 1);
+    addSlider(acMsSlider, acMsLabel, "Custom ms");
     addAndMakeVisible(cpuLabel);
     cpuLabel.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
     addAndMakeVisible(saveButton);
@@ -744,6 +748,9 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     compRelAtt    = std::make_unique<SliderAtt>(processor.apvts, "compRel", compRelSlider);
     compMakeupAtt = std::make_unique<SliderAtt>(processor.apvts, "compMakeup", compMakeupSlider);
     compOnAtt     = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.apvts, "compOn", compOnButton);
+    acOnAtt       = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.apvts, "acOn", acOnButton);
+    acModeAtt     = std::make_unique<ComboAtt>(processor.apvts, "acMode", acModeBox);
+    acMsAtt       = std::make_unique<SliderAtt>(processor.apvts, "acMs", acMsSlider);
 
     startTimerHz(4);
 
@@ -988,6 +995,13 @@ void ShaperBloxEditor::resized()
     cell(rc, compAtkLabel, compAtkSlider, 140);
     cell(rc, compRelLabel, compRelSlider, 140);
     cell(rc, compMakeupLabel, compMakeupSlider, 140);
+    area.removeFromTop(4);
+
+    // Fila del Anti-Click.
+    auto ra = area.removeFromTop(30);
+    acOnButton.setBounds(ra.removeFromLeft(120).reduced(2));
+    cell(ra, acModeLabel, acModeBox, 180);
+    cell(ra, acMsLabel, acMsSlider, 180);
     area.removeFromTop(4);
 
     // Disparo común (Trigger y umbral). Sync, división y Rate van en cada pestaña.

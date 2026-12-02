@@ -209,6 +209,7 @@ public:
         winStart = 0.0;
         loopLen = 0.0;
         stuttering = false;
+        fadeLeft = 0;
     }
 
     float process(float x, double speed, double loop) noexcept
@@ -217,6 +218,10 @@ public:
         ++writeCount;
         const double wr = (double) writeCount;
 
+        const double prev = readPos;
+        double cont = 0.0;        // posición que llevaría la lectura anterior sin el salto
+        bool jumped = false;
+
         if (loop > 1.0)
         {
             if (!stuttering || std::abs(loop - loopLen) > 0.5)
@@ -224,25 +229,46 @@ public:
                 stuttering = true;
                 loopLen = loop;
                 winStart = juce::jmax(0.0, wr - loop);
+                cont = prev + speed;
                 readPos = winStart;
+                jumped = true;
             }
 
             readPos += speed;
             const double winEnd = winStart + loopLen;
-            if (readPos >= winEnd)        readPos -= loopLen;
-            else if (readPos < winStart)  readPos += loopLen;
+            if (readPos >= winEnd)        { cont = readPos; readPos -= loopLen; jumped = true; }
+            else if (readPos < winStart)  { cont = readPos; readPos += loopLen; jumped = true; }
         }
         else
         {
             stuttering = false;
             const double delay = wr - readPos;
-            if (delay > (double) size - 8.0) readPos = wr - 1024.0;
-            else if (delay < 2.0)            readPos = wr - 2.0;
+            if (delay > (double) size - 8.0)      { readPos = wr - 1024.0; cont = prev + speed; jumped = true; }
+            else if (delay < 2.0)                 { readPos = wr - 2.0;    cont = prev + speed; jumped = true; }
             readPos += speed;
         }
 
-        return sample(readPos);
+        // Anti-Click: al saltar, la lectura anterior se funde hacia la nueva durante fadeLen muestras.
+        if (jumped && fadeLen > 0)
+        {
+            fadePos = juce::jmin(cont, wr - 1.0);
+            fadeLeft = fadeLen;
+        }
+
+        float out = sample(readPos);
+        if (fadeLeft > 0)
+        {
+            const float w = juce::jlimit(0.0f, 1.0f, (float) fadeLeft / (float) juce::jmax(1, fadeLen));
+            out = (1.0f - w) * out + w * sample(fadePos);
+            fadePos += speed;
+            --fadeLeft;
+        }
+        return out;
     }
+
+    // Longitud del micro-fundido en muestras (0 = desactivado). Lo fija el procesador cada bloque.
+    int fadeLen = 0;
+
 
 private:
     float sample(double p) const noexcept
@@ -262,6 +288,8 @@ private:
     double winStart = 0.0;
     double loopLen = 0.0;
     bool stuttering = false;
+    int fadeLeft = 0;
+    double fadePos = 0.0;
 };
 
 // ---------------------------------------------------------------------------
