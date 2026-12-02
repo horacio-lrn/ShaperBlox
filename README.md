@@ -86,6 +86,7 @@ Follow y Duck se han unido en un selector (Off / Follow / Duck) en lugar de dos 
 - **Curve:** convierte en Bézier el segmento que sale del punto pulsado. Arrastra los handles para dar forma. La rueda del ratón sobre el segmento seleccionado ajusta la tensión: curva cóncava, S o convexa.
 - **Step:** pinta escalones sobre una rejilla de 1/16 de ciclo. Mantén pulsado y arrastra para crear gates, patrones rítmicos o cortes abruptos.
 - **Free:** dibujo a mano alzada mientras mantienes el botón pulsado.
+- **Dup:** repite el dibujo dos veces dentro del ciclo. La copia ocupa la segunda mitad de la fase.
 
 ## Orden del rack
 

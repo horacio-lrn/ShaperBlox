@@ -222,3 +222,43 @@ bool ShapeCurve::deserialize(const juce::String& text)
     points = p;
     return true;
 }
+
+void ShapeCurve::duplicateCycle()
+{
+    if (points.size() < 2)
+        return;
+
+    snapshot();
+
+    // Dibujo original comprimido a la primera mitad y copia desplazada a la segunda.
+    const auto n = points.size();
+    std::vector<Point> out;
+    out.reserve(2 * n);
+
+    for (size_t i = 0; i + 1 < n; ++i)
+    {
+        Point p = points[i];
+        p.x *= 0.5;
+        p.cx1 *= 0.5;
+        p.cx2 *= 0.5;
+        out.push_back(p);
+    }
+
+    for (size_t i = 0; i + 1 < n; ++i)
+    {
+        Point p = points[i];
+        p.x = 0.5 + p.x * 0.5;
+        p.cx1 *= 0.5;
+        p.cx2 *= 0.5;
+        out.push_back(p);
+    }
+
+    // Cierre del ciclo en x = 1 con el valor inicial.
+    Point end;
+    end.x = 1.0;
+    end.y = points.front().y;
+    end.type = SegmentType::Line;
+    out.push_back(end);
+
+    setPointsLive(std::move(out));
+}

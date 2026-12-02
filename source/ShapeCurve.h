@@ -45,6 +45,9 @@ public:
 
     void randomize(juce::Random& rng);
 
+    // Repite el dibujo dos veces dentro del ciclo (cada copia ocupa media fase).
+    void duplicateCycle();
+
     // Copiar / pegar como texto (portapapeles del sistema).
     juce::String serialize() const;
     bool deserialize(const juce::String& text);

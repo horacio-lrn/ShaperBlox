@@ -406,7 +406,7 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     onAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.apvts, prefix + "On", onButton);
     addAndMakeVisible(curveEditor);
 
-    for (auto* b : { &undoButton, &redoButton, &copyButton, &pasteButton, &randomButton, &pointButton, &curveButton, &stepButton, &freeButton })
+    for (auto* b : { &undoButton, &redoButton, &copyButton, &pasteButton, &randomButton, &duplicateButton, &pointButton, &curveButton, &stepButton, &freeButton })
         addAndMakeVisible(*b);
 
     undoButton.onClick = [this] { undo(); };
@@ -414,6 +414,7 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     copyButton.onClick = [this] { copy(); };
     pasteButton.onClick = [this] { paste(); };
     randomButton.onClick = [this] { randomize(); };
+    duplicateButton.onClick = [this] { curveRef.duplicateCycle(); curveEditor.repaint(); };
 
     for (auto* b : { &pointButton, &curveButton, &stepButton, &freeButton })
     {
@@ -515,6 +516,7 @@ void ModuleTab::resized()
     place(copyButton, 60);
     place(pasteButton, 60);
     place(randomButton, 70);
+    place(duplicateButton, 60);
     place(pointButton, 56);
     place(curveButton, 56);
     place(stepButton, 56);
