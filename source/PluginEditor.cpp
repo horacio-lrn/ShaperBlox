@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include <cmath>
 
 namespace
 {
@@ -82,8 +83,60 @@ void CurveEditorComponent::drawAt(juce::Point<float> p)
 {
     auto pts = curveRef.getPoints();
     auto c = toCurve(p);
-    pts.push_back({ c.x, c.y });
+    pts.push_back(ShapeCurve::Point { c.x, c.y, 0.0, 0.0, 0.0, 0.0, ShapeCurve::SegmentType::Line });
     curveRef.setPointsLive(std::move(pts));
+}
+
+void CurveEditorComponent::addPointAt(juce::Point<float> p)
+{
+    auto pts = curveRef.getPoints();
+    auto c = toCurve(p);
+    const auto type = tool == Tool::Curve ? ShapeCurve::SegmentType::Bezier : ShapeCurve::SegmentType::Line;
+    pts.push_back(ShapeCurve::Point { c.x, c.y, 0.0, 0.0, 0.0, 0.0, type });
+    curveRef.setPointsLive(std::move(pts));
+}
+
+void CurveEditorComponent::stepAt(juce::Point<float> p)
+{
+    // Cada columna de la rejilla guarda un valor que se mantiene hasta la siguiente.
+    auto c = toCurve(p);
+    const double column = std::round(c.x * gridDivisions) / gridDivisions;
+
+    auto pts = curveRef.getPoints();
+    int idx = -1;
+    for (size_t i = 0; i < pts.size(); ++i)
+    {
+        if (std::abs(pts[i].x - column) < 0.5 / gridDivisions)
+        {
+            idx = (int) i;
+            break;
+        }
+    }
+
+    if (idx >= 0)
+    {
+        pts[(size_t) idx].y = c.y;
+        pts[(size_t) idx].type = ShapeCurve::SegmentType::Step;
+    }
+    else
+    {
+        pts.push_back(ShapeCurve::Point { column, c.y, 0.0, 0.0, 0.0, 0.0, ShapeCurve::SegmentType::Step });
+    }
+    curveRef.setPointsLive(std::move(pts));
+}
+
+void CurveEditorComponent::deletePoint(int idx)
+{
+    const int count = (int) curveRef.getPoints().size();
+    if (idx <= 0 || idx >= count - 1)
+        return;
+
+    curveRef.snapshot();
+    auto pts = curveRef.getPoints();
+    pts.erase(pts.begin() + idx);
+    curveRef.setPointsLive(std::move(pts));
+    selected = -1;
+    repaint();
 }
 
 void CurveEditorComponent::paintScope(juce::Graphics& g) const
@@ -122,6 +175,13 @@ void CurveEditorComponent::paint(juce::Graphics& g)
     {
         g.drawVerticalLine((int) (area.getX() + area.getWidth() * i / 4.0f), area.getY(), area.getBottom());
         g.drawHorizontalLine((int) (area.getY() + area.getHeight() * i / 4.0f), area.getX(), area.getRight());
+    }
+
+    if (tool == Tool::Step)
+    {
+        g.setColour(gridColour.brighter(0.25f));
+        for (int i = 1; i < gridDivisions; ++i)
+            g.drawVerticalLine((int) (area.getX() + area.getWidth() * i / (float) gridDivisions), area.getY(), area.getBottom());
     }
 
     paintScope(g);
@@ -168,7 +228,7 @@ void CurveEditorComponent::mouseDown(const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
 
-    if (tool == Tool::Draw)
+    if (tool == Tool::Free)
     {
         curveRef.snapshot();
         dragMode = Drag::Draw;
@@ -179,49 +239,56 @@ void CurveEditorComponent::mouseDown(const juce::MouseEvent& e)
 
     if (e.mods.isPopupMenu())
     {
-        const int idx = hitPoint(e.position);
-        const int count = (int) curveRef.getPoints().size();
-        if (idx > 0 && idx < count - 1)
-        {
-            curveRef.snapshot();
-            auto pts = curveRef.getPoints();
-            pts.erase(pts.begin() + idx);
-            curveRef.setPointsLive(std::move(pts));
-            selected = -1;
-            repaint();
-        }
+        deletePoint(hitPoint(e.position));
         return;
     }
 
-    if (const int h = hitHandle(e.position); h >= 0)
+    if (tool == Tool::Step)
     {
         curveRef.snapshot();
-        dragMode = Drag::Handle;
-        dragIndex = h;
-        selected = h;
+        dragMode = Drag::Step;
+        stepAt(e.position);
+        repaint();
         return;
+    }
+
+    if (tool == Tool::Curve)
+    {
+        if (const int h = hitHandle(e.position); h >= 0)
+        {
+            curveRef.snapshot();
+            dragMode = Drag::Handle;
+            dragIndex = h;
+            selected = h;
+            return;
+        }
     }
 
     if (const int idx = hitPoint(e.position); idx >= 0)
     {
-        selected = idx;
         curveRef.snapshot();
+        selected = idx;
+
+        // En la herramienta Curve, el segmento que sale del punto pasa a ser Bézier.
+        auto pts = curveRef.getPoints();
+        if (tool == Tool::Curve && idx < (int) pts.size() - 1 && pts[(size_t) idx].type != ShapeCurve::SegmentType::Bezier)
+        {
+            pts[(size_t) idx].type = ShapeCurve::SegmentType::Bezier;
+            curveRef.setPointsLive(std::move(pts));
+        }
+
         dragMode = Drag::Point;
         dragIndex = idx;
         repaint();
         return;
     }
 
-    if (e.getNumberOfClicks() == 2)
-    {
-        curveRef.snapshot();
-        drawAt(e.position);
-        selected = hitPoint(e.position);
-    }
-    else
-    {
-        selected = -1;
-    }
+    // Clic en vacío: añade un punto y lo arrastra.
+    curveRef.snapshot();
+    addPointAt(e.position);
+    selected = hitPoint(e.position);
+    dragMode = Drag::Point;
+    dragIndex = selected;
     repaint();
 }
 
@@ -234,12 +301,19 @@ void CurveEditorComponent::mouseDrag(const juce::MouseEvent& e)
         return;
     }
 
+    if (dragMode == Drag::Step)
+    {
+        stepAt(e.position);
+        repaint();
+        return;
+    }
+
     auto pts = curveRef.getPoints();
     if (dragMode == Drag::Point && dragIndex >= 0 && dragIndex < (int) pts.size())
     {
         auto& pt = pts[(size_t) dragIndex];
         auto c = toCurve(e.position);
-        // Los extremos conservan su x (0 y 1).
+        // Los extremos conservan su x (0 y 1); los demás se mueven en el tiempo y en la vertical.
         if (dragIndex != 0 && dragIndex != (int) pts.size() - 1)
             pt.x = c.x;
         pt.y = c.y;
@@ -264,6 +338,36 @@ void CurveEditorComponent::mouseUp(const juce::MouseEvent&)
 {
     dragMode = Drag::None;
     dragIndex = -1;
+}
+
+void CurveEditorComponent::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    // Tensión: con la herramienta Curve, la rueda sube o baja el handle del segmento seleccionado.
+    if (tool != Tool::Curve || selected < 0)
+        return;
+
+    auto pts = curveRef.getPoints();
+    if (selected + 1 >= (int) pts.size())
+        return;
+
+    auto& a = pts[(size_t) selected];
+    auto& b = pts[(size_t) selected + 1];
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    if (a.type != ShapeCurve::SegmentType::Bezier || std::abs(dy) < 1e-4 || dx <= 0.0)
+        return;
+
+    // t = 0.5 es una S simétrica; t < 0.5 curva cóncava y t > 0.5 curva convexa.
+    const double t = juce::jlimit(-0.5, 1.5, a.cy1 / dy + wheel.deltaY * 0.3);
+
+    curveRef.snapshot();
+    a.cx1 = dx / 3.0;
+    a.cy1 = dy * t;
+    b.cx2 = -dx / 3.0;
+    b.cy2 = -dy * t;
+
+    curveRef.setPointsLive(std::move(pts));
+    repaint();
 }
 
 // ============================ ModuleTab ============================
@@ -302,7 +406,7 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     onAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.apvts, prefix + "On", onButton);
     addAndMakeVisible(curveEditor);
 
-    for (auto* b : { &undoButton, &redoButton, &copyButton, &pasteButton, &randomButton, &selectButton, &drawButton })
+    for (auto* b : { &undoButton, &redoButton, &copyButton, &pasteButton, &randomButton, &pointButton, &curveButton, &stepButton, &freeButton })
         addAndMakeVisible(*b);
 
     undoButton.onClick = [this] { undo(); };
@@ -311,13 +415,16 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     pasteButton.onClick = [this] { paste(); };
     randomButton.onClick = [this] { randomize(); };
 
-    selectButton.setClickingTogglesState(true);
-    drawButton.setClickingTogglesState(true);
-    selectButton.setRadioGroupId(1);
-    drawButton.setRadioGroupId(1);
-    selectButton.setToggleState(true, juce::dontSendNotification);
-    selectButton.onClick = [this] { curveEditor.setTool(CurveEditorComponent::Tool::Select); };
-    drawButton.onClick = [this] { curveEditor.setTool(CurveEditorComponent::Tool::Draw); };
+    for (auto* b : { &pointButton, &curveButton, &stepButton, &freeButton })
+    {
+        b->setClickingTogglesState(true);
+        b->setRadioGroupId(1);
+    }
+    pointButton.setToggleState(true, juce::dontSendNotification);
+    pointButton.onClick = [this] { curveEditor.setTool(CurveEditorComponent::Tool::Point); };
+    curveButton.onClick = [this] { curveEditor.setTool(CurveEditorComponent::Tool::Curve); };
+    stepButton.onClick = [this] { curveEditor.setTool(CurveEditorComponent::Tool::Step); };
+    freeButton.onClick = [this] { curveEditor.setTool(CurveEditorComponent::Tool::Free); };
 
     for (int i = 0; i < ShapeCurve::getNumPresets(); ++i)
         presetBox.addItem(ShapeCurve::getPresetName(i), i + 1);
@@ -408,8 +515,10 @@ void ModuleTab::resized()
     place(copyButton, 60);
     place(pasteButton, 60);
     place(randomButton, 70);
-    place(selectButton, 60);
-    place(drawButton, 60);
+    place(pointButton, 56);
+    place(curveButton, 56);
+    place(stepButton, 56);
+    place(freeButton, 56);
     place(onButton, 50);
     top.removeFromLeft(10);
     place(presetBox, 130);
@@ -435,6 +544,134 @@ void ModuleTab::resized()
 }
 
 // ============================ ShaperBloxEditor ============================
+
+namespace
+{
+    const char* const kEffectNames[] = { "Volume", "Filter", "Drive", "Crush", "Pitch", "Reverb",
+                                         "Pan", "Width", "Liquid", "Time", "Noise" };
+    const juce::uint32 kEffectColours[] = { 0xffffd94a, 0xff6fb6ff, 0xffe0604c, 0xff8a7cff, 0xffc76bff,
+                                            0xff5fd38a, 0xffffa94d, 0xff4dd0e1, 0xff4fc3f7, 0xffb0bec5, 0xffa1887f };
+}
+
+class RackBar : public juce::Component
+{
+public:
+    explicit RackBar(ShaperBloxProcessor& p) : processor(p) {}
+
+    // Se llama al pulsar un efecto del rack.
+    std::function<void(int)> onSelect;
+
+    void setSelected(int module)
+    {
+        selected = module;
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(juce::Colour(0xff17171b));
+        const auto items = visibleItems();
+
+        for (int slot = 0; slot < (int) items.size(); ++slot)
+        {
+            const int m = items[(size_t) slot];
+            const bool isSelected = m == selected;
+
+            g.setColour(juce::Colour(kEffectColours[m]).withAlpha(isSelected ? 0.95f : 0.35f));
+            g.fillRoundedRectangle(chipRect(slot).toFloat(), 6.0f);
+
+            g.setColour(isSelected ? juce::Colours::black : juce::Colours::white);
+            g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+            g.drawText(kEffectNames[m], chipRect(slot), juce::Justification::centred);
+        }
+
+        if (items.empty())
+        {
+            g.setColour(juce::Colours::grey);
+            g.setFont(juce::FontOptions(13.0f));
+            g.drawText("Rack vacío: pulsa + Add effect", getLocalBounds(), juce::Justification::centredLeft);
+        }
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        const auto items = visibleItems();
+        const int slot = slotAt(e.x, (int) items.size());
+        if (slot < 0)
+            return;
+
+        dragging = items[(size_t) slot];
+        if (onSelect)
+            onSelect(dragging);
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (dragging < 0)
+            return;
+
+        const auto items = visibleItems();
+        const int slot = slotAt(e.x, (int) items.size());
+        if (slot < 0)
+            return;
+
+        const int target = items[(size_t) slot];
+        if (target == dragging)
+            return;
+
+        // El efecto arrastrado ocupa la posición que tiene el destino en la cadena.
+        const auto order = processor.getChainOrder();
+        int position = 0;
+        for (int i = 0; i < (int) order.size(); ++i)
+        {
+            if (order[(size_t) i] == target)
+            {
+                position = i;
+                break;
+            }
+        }
+        processor.moveEffectTo(dragging, position);
+        repaint();
+    }
+
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        dragging = -1;
+    }
+
+private:
+    static constexpr int chipWidth = 100;
+    static constexpr int chipGap = 6;
+
+    ShaperBloxProcessor& processor;
+    int selected = -1;
+    int dragging = -1;
+
+    // Efectos añadidos, en el orden de procesado.
+    std::vector<int> visibleItems()
+    {
+        std::vector<int> items;
+        for (const int m : processor.getChainOrder())
+            if (processor.isEffectAdded(m))
+                items.push_back(m);
+        return items;
+    }
+
+    juce::Rectangle<int> chipRect(int slot) const
+    {
+        return { 6 + slot * (chipWidth + chipGap), 4, chipWidth, getHeight() - 8 };
+    }
+
+    int slotAt(int x, int count) const
+    {
+        if (x < 6)
+            return -1;
+        const int slot = (x - 6) / (chipWidth + chipGap);
+        return slot < count ? slot : -1;
+    }
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RackBar)
+};
 
 ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
@@ -519,17 +756,12 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     removeButton.onClick = [this] { removeCurrentEffect(); };
     addAndMakeVisible(addButton);
     addAndMakeVisible(removeButton);
+
+    rackBar = std::make_unique<RackBar>(processor);
+    addAndMakeVisible(*rackBar);
+    rackBar->onSelect = [this](int m) { selectModule(m); };
     syncTabs();
 
-    addAndMakeVisible(tabs);
-}
-
-namespace
-{
-    const char* const kEffectNames[] = { "Volume", "Filter", "Drive", "Crush", "Pitch", "Reverb",
-                                         "Pan", "Width", "Liquid", "Time", "Noise" };
-    const juce::uint32 kEffectColours[] = { 0xffffd94a, 0xff6fb6ff, 0xffe0604c, 0xff8a7cff, 0xffc76bff,
-                                            0xff5fd38a, 0xffffa94d, 0xff4dd0e1, 0xff4fc3f7, 0xffb0bec5, 0xffa1887f };
 }
 
 std::unique_ptr<ModuleTab> ShaperBloxEditor::createModuleTab(int m)
@@ -577,18 +809,57 @@ std::unique_ptr<ModuleTab> ShaperBloxEditor::createModuleTab(int m)
     return std::make_unique<ModuleTab>(processor, processor.curves[(size_t) m], kEffectNames[m], c);
 }
 
+void ShaperBloxEditor::selectModule(int m)
+{
+    selectedModule = m;
+    for (int i = 0; i < (int) ShaperBloxProcessor::NumModules; ++i)
+        if (moduleTabs[(size_t) i] != nullptr)
+            moduleTabs[(size_t) i]->setVisible(i == m);
+
+    if (rackBar != nullptr)
+        rackBar->setSelected(m);
+}
+
 void ShaperBloxEditor::syncTabs()
 {
     for (int m = 0; m < (int) ShaperBloxProcessor::NumModules; ++m)
     {
+        auto& slot = moduleTabs[(size_t) m];
         const bool wanted = processor.isEffectAdded(m);
-        const int index = tabs.getTabNames().indexOf(kEffectNames[m]);
 
-        if (wanted && index < 0)
-            tabs.addTab(kEffectNames[m], juce::Colour(kEffectColours[m]), createModuleTab(m).release(), true);
-        else if (!wanted && index >= 0)
-            tabs.removeTab(index);
+        if (wanted && slot == nullptr)
+        {
+            slot = createModuleTab(m);
+            addAndMakeVisible(*slot);
+            slot->setVisible(false);
+        }
+        else if (!wanted && slot != nullptr)
+        {
+            if (selectedModule == m)
+                selectedModule = -1;
+            slot.reset();
+        }
     }
+
+    if (selectedModule < 0 || ! processor.isEffectAdded(selectedModule))
+    {
+        int first = -1;
+        for (int m = 0; m < (int) ShaperBloxProcessor::NumModules; ++m)
+            if (moduleTabs[(size_t) m] != nullptr)
+            {
+                first = m;
+                break;
+            }
+        selectModule(first);
+    }
+    else
+    {
+        selectModule(selectedModule);
+    }
+
+    if (rackBar != nullptr)
+        rackBar->repaint();
+    resized();
 }
 
 void ShaperBloxEditor::showAddMenu()
@@ -610,29 +881,17 @@ void ShaperBloxEditor::showAddMenu()
             const int m = result - 1;
             processor.setEffectAdded(m, true);
             syncTabs();
-
-            const int index = tabs.getTabNames().indexOf(kEffectNames[m]);
-            if (index >= 0)
-                tabs.setCurrentTabIndex(index);
+            selectModule(m);
         });
 }
 
 void ShaperBloxEditor::removeCurrentEffect()
 {
-    const int index = tabs.getCurrentTabIndex();
-    if (index < 0)
+    if (selectedModule < 0)
         return;
 
-    const auto name = tabs.getTabNames()[index];
-    for (int m = 0; m < (int) ShaperBloxProcessor::NumModules; ++m)
-    {
-        if (name == kEffectNames[m])
-        {
-            processor.setEffectAdded(m, false);
-            syncTabs();
-            return;
-        }
-    }
+    processor.setEffectAdded(selectedModule, false);
+    syncTabs();
 }
 
 ShaperBloxEditor::~ShaperBloxEditor()
@@ -707,6 +966,9 @@ void ShaperBloxEditor::resized()
     addButton.setBounds(getWidth() - 12 - 150, 8, 150, 26);
     removeButton.setBounds(getWidth() - 12 - 310, 8, 150, 26);
 
+    if (rackBar != nullptr)
+        rackBar->setBounds(area.removeFromTop(34).reduced(0, 2));
+
     // Fila global: ganancias, CPU y presets.
     auto rg = area.removeFromTop(30);
     auto cell = [](juce::Rectangle<int>& r, juce::Label& l, juce::Component& c, int w)
@@ -747,12 +1009,14 @@ void ShaperBloxEditor::resized()
     place(r2, smoothSlider, 300);
 
     area.removeFromTop(6);
-    tabs.setBounds(area);
+    for (auto& tab : moduleTabs)
+        if (tab != nullptr)
+            tab->setBounds(area);
 }
 
 ModuleTab* ShaperBloxEditor::activeTab() const
 {
-    return dynamic_cast<ModuleTab*>(tabs.getCurrentContentComponent());
+    return selectedModule >= 0 ? moduleTabs[(size_t) selectedModule].get() : nullptr;
 }
 
 bool ShaperBloxEditor::keyPressed(const juce::KeyPress& key)

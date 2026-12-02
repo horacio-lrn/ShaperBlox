@@ -80,6 +80,19 @@ Follow y Duck se han unido en un selector (Off / Follow / Duck) en lugar de dos 
 - Un efecto solo se procesa si está en el rack y activado (On).
 - Los presets guardados antes de esta versión no tienen efectos en el rack: hay que añadirlos de nuevo.
 
+## Herramientas del LFO
+
+- **Point:** clic en vacío para añadir un punto. Arrastra un punto para moverlo en el tiempo y en la vertical (los extremos solo se mueven en vertical). Clic derecho para borrar.
+- **Curve:** convierte en Bézier el segmento que sale del punto pulsado. Arrastra los handles para dar forma. La rueda del ratón sobre el segmento seleccionado ajusta la tensión: curva cóncava, S o convexa.
+- **Step:** pinta escalones sobre una rejilla de 1/16 de ciclo. Mantén pulsado y arrastra para crear gates, patrones rítmicos o cortes abruptos.
+- **Free:** dibujo a mano alzada mientras mantienes el botón pulsado.
+
+## Orden del rack
+
+Arrastra un efecto en la barra del rack para cambiar el orden en que se procesa. El orden se guarda con el preset.
+
+Por defecto: Time → Pitch → Volume → Filter → Drive → Crush → Liquid → Reverb → Pan → Width → Noise.
+
 Pendiente de siguientes tandas:
 - Rack con orden de efectos modificable por arrastre (requiere reconstruir la cadena de procesado dinámicamente).
 - Sidechain externo (requiere un segundo bus de entrada en el plugin).

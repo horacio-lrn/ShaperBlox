@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -112,6 +113,12 @@ ShaperBloxProcessor::ShaperBloxProcessor()
     params.compAtk   = apvts.getRawParameterValue("compAtk");
     params.compRel   = apvts.getRawParameterValue("compRel");
     params.compMakeup = apvts.getRawParameterValue("compMakeup");
+
+    // Orden por defecto de la cadena.
+    const int defaultChain[] = { TimeShaper, Pitch, Volume, Filter, Drive, Crush,
+                                 LiquidShaper, Reverb, Pan, Width, NoiseShaper };
+    for (size_t i = 0; i < (size_t) NumModules; ++i)
+        chainSlots[i].store(defaultChain[i]);
 
     for (int m = 0; m < NumModules; ++m)
     {
@@ -439,6 +446,9 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 onsets.push_back(meta.samplePosition);
     size_t nextOnset = 0;
 
+    // Orden de procesado del rack (leído una vez por bloque).
+    const auto order = getChainOrder();
+
     const float filterQ = 0.5f + filterRes * 19.5f;
     const double k = 1.0 / (double) filterQ;
     const double haasMaxSamples = 0.04 * sampleRate;
@@ -569,149 +579,170 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         const double nzNorm = (1.0 - nzDepth) * nzBase + nzDepth * smoothed[NoiseShaper];
         const float nzAmp = nzMix * (float) std::pow(10.0, 3.0 * nzNorm - 3.0);
 
-        // ---- Cadena por canal: Pitch -> Volume -> Filter -> Drive -> Crush -> Reverb ----
+        // ---- Cadena en el orden elegido en el rack ----
+        // Efectos de un canal: cada canal usa su propio estado.
+        auto processChannel = [&](int m, int ch, float x) -> float
+        {
+            switch (m)
+            {
+                case TimeShaper:
+                    if (tmMix > 0.0f)
+                    {
+                        const float y = timeEngines[(size_t) ch].process(x, tSpeed, tLoop);
+                        x = (1.0f - tmMix) * x + tmMix * y;
+                    }
+                    return x;
+
+                case Pitch:
+                    if (pitchMix > 0.0f)
+                    {
+                        const float y = pitchShifters[(size_t) ch].process(x, ratio);
+                        x = (1.0f - pitchMix) * x + pitchMix * y;
+                    }
+                    return x;
+
+                case Volume:
+                    return x * volFinal;
+
+                case Filter:
+                    if (filterMix > 0.0f)
+                    {
+                        const double v3 = (double) x - svfIc2[ch];
+                        const double v1 = a1 * svfIc1[ch] + a2 * v3;
+                        const double v2 = svfIc2[ch] + a2 * svfIc1[ch] + a3 * v3;
+                        svfIc1[ch] = 2.0 * v1 - svfIc1[ch];
+                        svfIc2[ch] = 2.0 * v2 - svfIc2[ch];
+
+                        const double low = v2;
+                        const double band = v1;
+                        const double high = (double) x - k * v1 - v2;
+                        double y = low;
+                        switch (filterType)
+                        {
+                            case 1: y = high; break;
+                            case 2: y = band; break;
+                            case 3: y = low + high; break;
+                            default: break;
+                        }
+                        x = (float) ((1.0f - filterMix) * x + filterMix * y);
+                    }
+                    return x;
+
+                case Drive:
+                    if (driveMix > 0.0f && driveNorm > 1e-4)
+                    {
+                        const float wet = shapeSample(x * driveGain, driveType) * driveMakeup;
+                        x = (1.0f - driveMix) * x + driveMix * wet;
+                    }
+                    return x;
+
+                case Crush:
+                    if (crushMix > 0.0f && crushNorm > 1e-4)
+                    {
+                        crushAcc[ch] += 1.0;
+                        if (crushAcc[ch] >= crushHold)
+                        {
+                            crushAcc[ch] -= crushHold;
+                            crushHeld[ch] = (float) (std::round(x * crushLevels) / crushLevels);
+                        }
+                        x = (1.0f - crushMix) * x + crushMix * crushHeld[ch];
+                    }
+                    return x;
+
+                case LiquidShaper:
+                    if (liqMix > 0.0f)
+                    {
+                        float y = x;
+                        if (liqType == 0)
+                        {
+                            const double fc = juce::jmin(200.0 * std::pow(2.0, liqNorm * 6.0), 0.45 * sampleRate);
+                            const double g = std::tan(juce::MathConstants<double>::pi * fc / sampleRate);
+                            y = 0.5f * phasers[(size_t) ch].process(x, g, liqFeedbackClamped);
+                        }
+                        else
+                        {
+                            const double delaySamples = (1.0 + liqNorm * 9.0) * 0.001 * sampleRate;
+                            const float fl = flangers[(size_t) ch].process(
+                                x + liqFeedbackClamped * flangerLast[(size_t) ch], delaySamples);
+                            flangerLast[(size_t) ch] = fl;
+                            y = 0.5f * (x + fl);
+                        }
+                        x = (1.0f - liqMix) * x + liqMix * y;
+                    }
+                    return x;
+
+                case Reverb:
+                    if (revMix > 0.0f)
+                    {
+                        const float y = reverbChannels[(size_t) ch].process(x, revFeedback, 0.25f);
+                        x = (1.0f - revMix) * x + revMix * y;
+                    }
+                    return x;
+
+                default:
+                    return x;
+            }
+        };
+
         std::array<float, 2> chOut { 0.0f, 0.0f };
         for (int ch = 0; ch < numChannels; ++ch)
+            chOut[(size_t) ch] = buffer.getSample(ch, i) * inGainLin;
+
+        for (int step = 0; step < (int) NumModules; ++step)
         {
-            float x = buffer.getSample(ch, i) * inGainLin;
+            const int m = order[(size_t) step];
 
-            // 0a) Time (stutter, reverse, tape-stop, scratch, half-time)
-            if (tmMix > 0.0f)
+            if (m == Pan)
             {
-                const float y = timeEngines[(size_t) ch].process(x, tSpeed, tLoop);
-                x = (1.0f - tmMix) * x + tmMix * y;
-            }
-
-            // 0b) Pitch (granular)
-            if (pitchMix > 0.0f)
-            {
-                const float y = pitchShifters[(size_t) ch].process(x, ratio);
-                x = (1.0f - pitchMix) * x + pitchMix * y;
-            }
-
-            // 1) Volume
-            x *= volFinal;
-
-            // 2) Filter (SVF TPT de Zavalishin)
-            if (filterMix > 0.0f)
-            {
-                const double v3 = (double) x - svfIc2[ch];
-                const double v1 = a1 * svfIc1[ch] + a2 * v3;
-                const double v2 = svfIc2[ch] + a2 * svfIc1[ch] + a3 * v3;
-                svfIc1[ch] = 2.0 * v1 - svfIc1[ch];
-                svfIc2[ch] = 2.0 * v2 - svfIc2[ch];
-
-                const double low = v2;
-                const double band = v1;
-                const double high = (double) x - k * v1 - v2;
-                double y = low;
-                switch (filterType)
+                if (numChannels == 2 && panMix > 0.0f)
                 {
-                    case 1: y = high; break;
-                    case 2: y = band; break;
-                    case 3: y = low + high; break;
-                    default: break;
+                    float L = chOut[0];
+                    float R = chOut[1];
+                    const double panNorm = (1.0 - panDepth) * panBase + panDepth * smoothed[Pan];
+                    const double pos = panNorm * 2.0 - 1.0;          // -1 izquierda, +1 derecha
+                    const double theta = (pos + 1.0) * juce::MathConstants<double>::pi / 4.0;
+                    const float gL = (float) (std::sqrt(2.0) * std::cos(theta));
+                    const float gR = (float) (std::sqrt(2.0) * std::sin(theta));
+
+                    const double haasSamples = panHaas * smoothed[Pan] * haasMaxSamples;
+                    R = haasDelays[1].process(R, haasSamples);
+
+                    const float Lp = L * gL;
+                    const float Rp = R * gR;
+                    L = (1.0f - panMix) * L + panMix * Lp;
+                    R = (1.0f - panMix) * R + panMix * Rp;
+                    chOut[0] = L;
+                    chOut[1] = R;
                 }
-                x = (float) ((1.0f - filterMix) * x + filterMix * y);
             }
-
-            // 3) Drive
-            if (driveMix > 0.0f && driveNorm > 1e-4)
+            else if (m == Width)
             {
-                const float wet = shapeSample(x * driveGain, driveType) * driveMakeup;
-                x = (1.0f - driveMix) * x + driveMix * wet;
-            }
-
-            // 4) Crush
-            if (crushMix > 0.0f && crushNorm > 1e-4)
-            {
-                crushAcc[ch] += 1.0;
-                if (crushAcc[ch] >= crushHold)
+                if (numChannels == 2 && widthMix > 0.0f)
                 {
-                    crushAcc[ch] -= crushHold;
-                    crushHeld[ch] = (float) (std::round(x * crushLevels) / crushLevels);
+                    const double widthNorm = (1.0 - widthDepth) * widthBase + widthDepth * smoothed[Width];
+                    const float widthScale = (float) (widthNorm * 2.0);
+                    const float L = chOut[0];
+                    const float R = chOut[1];
+                    const float M = 0.5f * (L + R);
+                    const float S = 0.5f * (L - R) * widthScale;
+                    chOut[0] = (1.0f - widthMix) * L + widthMix * (M + S);
+                    chOut[1] = (1.0f - widthMix) * R + widthMix * (M - S);
                 }
-                x = (1.0f - crushMix) * x + crushMix * crushHeld[ch];
             }
-
-            // 4b) Liquid (phaser o flanger)
-            if (liqMix > 0.0f)
+            else if (m == NoiseShaper)
             {
-                float y = x;
-                if (liqType == 0)
+                if (nzMix > 0.0f)
                 {
-                    const double fc = juce::jmin(200.0 * std::pow(2.0, liqNorm * 6.0), 0.45 * sampleRate);
-                    const double g = std::tan(juce::MathConstants<double>::pi * fc / sampleRate);
-                    y = 0.5f * phasers[(size_t) ch].process(x, g, liqFeedbackClamped);
+                    const float n = noiseGen.next(nzType) * nzAmp;
+                    for (int ch = 0; ch < numChannels; ++ch)
+                        chOut[(size_t) ch] += n;
                 }
-                else
-                {
-                    const double delaySamples = (1.0 + liqNorm * 9.0) * 0.001 * sampleRate;
-                    const float fl = flangers[(size_t) ch].process(
-                        x + liqFeedbackClamped * flangerLast[(size_t) ch], delaySamples);
-                    flangerLast[(size_t) ch] = fl;
-                    y = 0.5f * (x + fl);
-                }
-                x = (1.0f - liqMix) * x + liqMix * y;
             }
-
-            // 5) Reverb (decay modulado por la curva)
-            if (revMix > 0.0f)
+            else
             {
-                const float y = reverbChannels[(size_t) ch].process(x, revFeedback, 0.25f);
-                x = (1.0f - revMix) * x + revMix * y;
+                for (int ch = 0; ch < numChannels; ++ch)
+                    chOut[(size_t) ch] = processChannel(m, ch, chOut[(size_t) ch]);
             }
-
-            chOut[(size_t) ch] = x;
-        }
-
-        // ---- Módulos estéreo: Pan (con Haas) y Width ----
-        if (numChannels == 2)
-        {
-            float L = chOut[0];
-            float R = chOut[1];
-
-            // 6) Pan + Haas: retardo de la derecha controlado por la curva.
-            if (panMix > 0.0f)
-            {
-                const double panNorm = (1.0 - panDepth) * panBase + panDepth * smoothed[Pan];
-                const double pos = panNorm * 2.0 - 1.0;          // -1 izquierda, +1 derecha
-                const double theta = (pos + 1.0) * juce::MathConstants<double>::pi / 4.0;
-                const float gL = (float) (std::sqrt(2.0) * std::cos(theta));
-                const float gR = (float) (std::sqrt(2.0) * std::sin(theta));
-
-                const double haasSamples = panHaas * smoothed[Pan] * haasMaxSamples;
-                R = haasDelays[1].process(R, haasSamples);
-
-                const float Lp = L * gL;
-                const float Rp = R * gR;
-                L = (1.0f - panMix) * L + panMix * Lp;
-                R = (1.0f - panMix) * R + panMix * Rp;
-            }
-
-            // 7) Width (Mid/Side)
-            if (widthMix > 0.0f)
-            {
-                const double widthNorm = (1.0 - widthDepth) * widthBase + widthDepth * smoothed[Width];
-                const float width = (float) (widthNorm * 2.0);
-                const float M = 0.5f * (L + R);
-                const float S = 0.5f * (L - R) * width;
-                const float Lw = M + S;
-                const float Rw = M - S;
-                L = (1.0f - widthMix) * L + widthMix * Lw;
-                R = (1.0f - widthMix) * R + widthMix * Rw;
-            }
-
-            chOut[0] = L;
-            chOut[1] = R;
-        }
-
-        // ---- Noise: aditivo, después de Width ----
-        if (nzMix > 0.0f)
-        {
-            const float n = noiseGen.next(nzType) * nzAmp;
-            for (int ch = 0; ch < numChannels; ++ch)
-                chOut[(size_t) ch] += n;
         }
 
         // ---- Compresor sobre la salida de la cadena ----
@@ -756,6 +787,23 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         cpuLoad.store((float) (elapsedMs / budgetMs));
 }
 
+void ShaperBloxProcessor::moveEffectTo(int module, int position)
+{
+    auto order = getChainOrder();
+    std::vector<int> v(order.begin(), order.end());
+
+    const auto it = std::find(v.begin(), v.end(), module);
+    if (it == v.end())
+        return;
+
+    v.erase(it);
+    const int clamped = juce::jlimit(0, (int) v.size(), position);
+    v.insert(v.begin() + clamped, module);
+
+    for (size_t i = 0; i < v.size(); ++i)
+        chainSlots[i].store(v[i]);
+}
+
 juce::AudioProcessorEditor* ShaperBloxProcessor::createEditor()
 {
     return new ShaperBloxEditor(*this);
@@ -764,6 +812,11 @@ juce::AudioProcessorEditor* ShaperBloxProcessor::createEditor()
 void ShaperBloxProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+
+    juce::StringArray orderNames;
+    for (const auto m : getChainOrder())
+        orderNames.add(juce::String(m));
+    state.setProperty("chainOrder", orderNames.joinIntoString(","), nullptr);
     for (int m = 0; m < NumModules; ++m)
         state.setProperty("curve" + juce::String(m), curves[(size_t) m].serialize(), nullptr);
 
@@ -779,6 +832,26 @@ void ShaperBloxProcessor::setStateInformation(const void* data, int sizeInBytes)
 
     auto tree = juce::ValueTree::fromXml(*xml);
     apvts.replaceState(tree);
+
+    // Orden del rack guardado; si falta o no es válido, se mantiene el actual.
+    const auto parts = juce::StringArray::fromTokens(tree.getProperty("chainOrder").toString(), ",", "");
+    if (parts.size() == (int) NumModules)
+    {
+        std::array<int, NumModules> loaded {};
+        std::array<bool, NumModules> seen {};
+        bool valid = true;
+        for (int i = 0; i < (int) NumModules && valid; ++i)
+        {
+            const int v = parts[i].getIntValue();
+            if (v < 0 || v >= (int) NumModules || seen[(size_t) v])
+                valid = false;
+            else
+                seen[(size_t) v] = true, loaded[(size_t) i] = v;
+        }
+        if (valid)
+            for (size_t i = 0; i < (size_t) NumModules; ++i)
+                chainSlots[i].store(loaded[i]);
+    }
 
     for (int m = 0; m < NumModules; ++m)
     {

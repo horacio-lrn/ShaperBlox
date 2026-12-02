@@ -62,6 +62,16 @@ public:
     // Carga de CPU del último bloque (0 = nada, 1 = todo el presupuesto del bloque).
     float getCpuLoad() const noexcept { return cpuLoad.load(); }
 
+    // Orden de procesado del rack: posición -> módulo. El audio lo lee sin bloquearse.
+    std::array<int, NumModules> getChainOrder() const
+    {
+        std::array<int, NumModules> order {};
+        for (size_t i = 0; i < (size_t) NumModules; ++i)
+            order[i] = chainSlots[i].load();
+        return order;
+    }
+    void moveEffectTo(int module, int position);
+
     // Rack: cada efecto puede estar añadido una sola vez.
     bool isEffectAdded(int module)
     {
@@ -217,6 +227,9 @@ private:
 
     // Carga de CPU del último bloque (0 = nada, 1 = todo el presupuesto del bloque).
     std::atomic<float> cpuLoad { 0.0f };
+
+    // Orden del rack (módulo en cada posición de la cadena).
+    std::array<std::atomic<int>, NumModules> chainSlots;
 
     // Acumulador para el buffer de visualización.
     float scopeMaxVal = 0.0f;

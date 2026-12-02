@@ -2,13 +2,16 @@
 
 #include "PluginProcessor.h"
 
-// Lienzo de la curva. Dibuja la señal de salida de fondo y, encima, la curva
-// (modo Select: arrastrar puntos y handles, doble clic añade, clic derecho borra;
-//  modo Draw: dibujo libre con el ratón).
+// Lienzo de la curva. Dibuja la señal de salida de fondo y, encima, la curva.
+// Herramientas:
+//   Point: añadir, mover (en el tiempo y en la vertical) y borrar puntos.
+//   Curve: segmentos Bézier con handles y tensión (rueda del ratón).
+//   Step:  escalones sobre una rejilla (gates, patrones rítmicos, cortes).
+//   Free:  dibujo a mano alzada manteniendo el botón pulsado.
 class CurveEditorComponent : public juce::Component, private juce::Timer
 {
 public:
-    enum class Tool { Select, Draw };
+    enum class Tool { Point, Curve, Step, Free };
 
     CurveEditorComponent(ShapeCurve& curve, const ShaperBloxProcessor::ScopeBuffer& scopeBuffer);
     ~CurveEditorComponent() override;
@@ -17,21 +20,23 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
-    void setTool(Tool t) { tool = t; }
+    void setTool(Tool t) { tool = t; repaint(); }
     void setSelectedSegmentType(ShapeCurve::SegmentType type);
 
 private:
     void timerCallback() override { repaint(); }
 
-    enum class Drag { None, Point, Handle, Draw };
+    enum class Drag { None, Point, Handle, Draw, Step };
 
     ShapeCurve& curveRef;
     const ShaperBloxProcessor::ScopeBuffer& scopeRef;
-    Tool tool = Tool::Select;
+    Tool tool = Tool::Point;
     Drag dragMode = Drag::None;
     int selected = -1;
     int dragIndex = -1;
+    int gridDivisions = 16;   // rejilla de la herramienta Step (1/16 de ciclo)
 
     juce::Rectangle<float> plotArea() const;
     juce::Point<float> toLocal(double x, double y) const;
@@ -39,6 +44,9 @@ private:
     int hitPoint(juce::Point<float> p) const;
     int hitHandle(juce::Point<float> p) const;
     void drawAt(juce::Point<float> p);
+    void addPointAt(juce::Point<float> p);
+    void stepAt(juce::Point<float> p);
+    void deletePoint(int idx);
     void paintScope(juce::Graphics& g) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CurveEditorComponent)
@@ -74,7 +82,7 @@ private:
 
     juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
     juce::TextButton copyButton { "Copy" }, pasteButton { "Paste" }, randomButton { "Random" };
-    juce::TextButton selectButton { "Select" }, drawButton { "Draw" };
+    juce::TextButton pointButton { "Point" }, curveButton { "Curve" }, stepButton { "Step" }, freeButton { "Free" };
     juce::ComboBox presetBox, segmentBox;
     juce::ToggleButton onButton { "On" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt;
@@ -91,6 +99,8 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModuleTab)
 };
+
+class RackBar;
 
 class ShaperBloxEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -141,7 +151,10 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::TextButton addButton { "+ Add effect" }, removeButton { "Remove effect" };
-    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
+    std::unique_ptr<RackBar> rackBar;
+    std::array<std::unique_ptr<ModuleTab>, ShaperBloxProcessor::NumModules> moduleTabs;
+    int selectedModule = -1;
+    void selectModule(int m);
 
     ModuleTab* activeTab() const;
 
