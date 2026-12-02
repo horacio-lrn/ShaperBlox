@@ -397,8 +397,6 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
     allControls.push_back({ "Time", prefix + "TMode", true, { "Hz", "Sync BPM" } });
     allControls.push_back({ "Division", prefix + "Div", true, { "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" } });
     allControls.push_back({ "Rate (Hz)", prefix + "Rate", false, {} });
-    allControls.push_back({ "Trigger", prefix + "Trig", true, { "Free", "MIDI", "Audio" } });
-    allControls.push_back({ "Trig thr", prefix + "TThr", false, {} });
     allControls.push_back({ "Env mode", prefix + "EMode", true, { "Off", "Follow", "Duck" } });
     allControls.push_back({ "Attack", prefix + "Atk", false, {} });
     allControls.push_back({ "Hold", prefix + "Hold", false, {} });
@@ -705,6 +703,14 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
         addAndMakeVisible(l);
     };
 
+    addSlider(thresholdSlider, thresholdLabel, "Trig threshold");
+    addCombo(triggerBox, triggerLabel, "Trigger");
+    triggerBox.addItem("Free", 1);
+    triggerBox.addItem("MIDI", 2);
+    triggerBox.addItem("Audio", 3);
+    thresholdAtt = std::make_unique<SliderAtt>(processor.apvts, "threshold", thresholdSlider);
+    triggerAtt   = std::make_unique<ComboAtt>(processor.apvts, "trigger", triggerBox);
+
     addSlider(offsetSlider, offsetLabel, "Offset");
     addSlider(phaseSlider, phaseLabel, "Phase");
     addSlider(smoothSlider, smoothLabel, "Smooth");
@@ -984,9 +990,14 @@ void ShaperBloxEditor::resized()
     cell(rc, compMakeupLabel, compMakeupSlider, 140);
     area.removeFromTop(4);
 
-    // Temporización global (Offset, Phase, Smooth). Sync, división, Rate y Trigger van en cada pestaña.
-    auto r2 = area.removeFromTop(30);
+    // Disparo común (Trigger y umbral). Sync, división y Rate van en cada pestaña.
+    auto r1 = area.removeFromTop(30);
     auto place = [](juce::Rectangle<int>& r, juce::Component& c, int w) { c.setBounds(r.removeFromLeft(w).reduced(4, 2)); };
+    place(r1, triggerBox, 140);
+    place(r1, thresholdSlider, 200);
+
+    // Offset, Phase y Smooth.
+    auto r2 = area.removeFromTop(30);
     place(r2, offsetSlider, 260);
     place(r2, phaseSlider, 260);
     place(r2, smoothSlider, 300);

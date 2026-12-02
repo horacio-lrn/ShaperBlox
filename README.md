@@ -90,7 +90,9 @@ Follow y Duck se han unido en un selector (Off / Follow / Duck) en lugar de dos 
 
 ## Temporización por efecto
 
-Cada pestaña del rack tiene su propia temporización: **Time** (Hz o Sync BPM), **Division** (en modo Sync), **Rate (Hz)** (en modo Hz), **Trigger** (Free, MIDI o Audio) y **Trig thr** (umbral del disparo por audio). Así puedes combinar efectos a tiempos distintos, por ejemplo un filtro a 1 bar y un drive a 1/6 de Hz. Offset, Phase y Smooth siguen siendo globales. El disparo MIDI o audio reinicia solo los módulos que lo tienen configurado.
+Cada pestaña del rack tiene su propia temporización: **Time** (Hz o Sync BPM), **Division** (en modo Sync) y **Rate (Hz)** (en modo Hz). Así puedes combinar efectos a tiempos distintos, por ejemplo un filtro a 1 bar y un drive a 1/6 de Hz.
+
+**Trigger** y **Trig threshold** son comunes a todos los módulos. Offset, Phase y Smooth también son globales.
 
 Los presets antiguos pierden la temporización global anterior y usan los valores por defecto de cada pestaña.
 

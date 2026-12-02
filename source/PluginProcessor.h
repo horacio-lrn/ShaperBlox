@@ -99,6 +99,8 @@ private:
         std::atomic<float>* offset = nullptr;
         std::atomic<float>* phase = nullptr;
         std::atomic<float>* smooth = nullptr;
+        std::atomic<float>* trigger = nullptr;
+        std::atomic<float>* threshold = nullptr;
 
         std::atomic<float>* volDepth = nullptr;
         std::atomic<float>* volMix = nullptr;
@@ -183,8 +185,6 @@ private:
         std::atomic<float>* rate = nullptr;   // velocidad en Hz (modo Hz)
         std::atomic<float>* tmode = nullptr;  // 0 Hz, 1 Sync BPM
         std::atomic<float>* div = nullptr;    // división (modo Sync)
-        std::atomic<float>* trig = nullptr;   // 0 Free, 1 MIDI, 2 Audio
-        std::atomic<float>* tthr = nullptr;   // umbral del disparo por audio (dB)
     };
     struct EnvBlock
     {

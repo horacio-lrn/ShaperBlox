@@ -45,6 +45,8 @@ ShaperBloxProcessor::ShaperBloxProcessor()
     params.offset    = apvts.getRawParameterValue("offset");
     params.phase     = apvts.getRawParameterValue("phase");
     params.smooth    = apvts.getRawParameterValue("smooth");
+    params.trigger   = apvts.getRawParameterValue("trigger");
+    params.threshold = apvts.getRawParameterValue("threshold");
 
     params.volDepth = apvts.getRawParameterValue("amount");
     params.volMix   = apvts.getRawParameterValue("mix");
@@ -131,8 +133,6 @@ ShaperBloxProcessor::ShaperBloxProcessor()
         e.rate  = apvts.getRawParameterValue(p + "Rate");
         e.tmode = apvts.getRawParameterValue(p + "TMode");
         e.div   = apvts.getRawParameterValue(p + "Div");
-        e.trig  = apvts.getRawParameterValue(p + "Trig");
-        e.tthr  = apvts.getRawParameterValue(p + "TThr");
     }
 }
 
@@ -148,6 +148,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
     list.push_back(std::make_unique<P>(ID{ "offset", 1 }, "Offset", 0.0f, 1.0f, 0.0f));
     list.push_back(std::make_unique<P>(ID{ "phase", 1 }, "Phase", 0.0f, 1.0f, 0.0f));
     list.push_back(std::make_unique<P>(ID{ "smooth", 1 }, "Smooth", 0.0f, 1.0f, 0.0f));
+    list.push_back(std::make_unique<C>(ID{ "trigger", 1 }, "Trigger",
+        juce::StringArray{ "Free", "MIDI", "Audio" }, 0));
+    list.push_back(std::make_unique<P>(ID{ "threshold", 1 }, "Threshold (dB)", -60.0f, 0.0f, -20.0f));
 
     // ---- Volume ----
     list.push_back(std::make_unique<P>(ID{ "amount", 1 }, "Volume Depth", 0.0f, 1.0f, 1.0f));
@@ -240,9 +243,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout ShaperBloxProcessor::createL
             juce::StringArray{ "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" }, 4));
         list.push_back(std::make_unique<P>(ID{ p + "Rate", 1 }, "Rate (Hz)",
             juce::NormalisableRange<float>(0.01f, 50.0f, 0.0f, 0.3f), 1.0f));
-        list.push_back(std::make_unique<C>(ID{ p + "Trig", 1 }, "Trigger",
-            juce::StringArray{ "Free", "MIDI", "Audio" }, 0));
-        list.push_back(std::make_unique<P>(ID{ p + "TThr", 1 }, "Trigger Threshold (dB)", -60.0f, 0.0f, -20.0f));
     }
 
     // ---- Globales y compresor ----
@@ -328,6 +328,8 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     const double offset     = params.offset->load();
     const double startPhase = params.phase->load();
     const float smooth      = params.smooth->load();
+    const int trigger       = (int) params.trigger->load();     // disparo común a todos los módulos
+    const float thresholdLin = juce::Decibels::decibelsToGain(params.threshold->load());
 
     const float volDepth = params.volDepth->load();
     const float volMix   = params.volMix->load() * onFlag(Volume);
@@ -437,12 +439,12 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         const bool sync = wantSync && bpm > 0.0;
         const double beats = divisionToBeats((int) e.div->load());
         incM[(size_t) m] = sync ? bpm / (60.0 * beats * sampleRate) : (double) e.rate->load() / sampleRate;
-        trigM[(size_t) m] = (int) e.trig->load();
-        thrM[(size_t) m] = juce::Decibels::decibelsToGain(e.tthr->load());
+        trigM[(size_t) m] = trigger;
+        thrM[(size_t) m] = thresholdLin;
         anyMidi  |= trigM[(size_t) m] == TriggerMidi;
         anyAudio |= trigM[(size_t) m] == TriggerAudio;
 
-        if (wantSync && hasPpq && trigM[(size_t) m] == TriggerFree)
+        if (wantSync && hasPpq && trigger == TriggerFree)
             modPhase[(size_t) m] = std::fmod(ppq / beats, 1.0);
     }
 
