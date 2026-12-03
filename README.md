@@ -1,6 +1,6 @@
 # ShaperBlox
 
-Plugin VST3 de modulación gráfica por curvas para Windows y macOS (inspirado en el concepto de ShaperBox 3, con código original).
+Plugin VST3 de modulación gráfica por curvas para Windows y macOS.
 
 ## Estado: Fase 1 (completa, pendiente de compilación)
 
