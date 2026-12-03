@@ -155,7 +155,8 @@ void CurveEditorComponent::paintScope(juce::Graphics& g) const
         const int offset = (x * scopeWindow) / width;
         int idx = (write - scopeWindow + offset) % size;
         if (idx < 0) idx += size;
-        const float v = scopeRef.data[(size_t) idx].load(std::memory_order_relaxed);
+        float v = scopeRef.data[(size_t) idx].load(std::memory_order_relaxed);
+        if (!std::isfinite(v)) v = 0.0f;
         const float py = centreY - juce::jlimit(-1.0f, 1.0f, v) * halfH;
         const float px = area.getX() + (float) x;
         if (x == 0) wave.startNewSubPath(px, py); else wave.lineTo(px, py);
@@ -414,6 +415,9 @@ ModuleTab::ModuleTab(ShaperBloxProcessor& p, ShapeCurve& curve, const juce::Stri
         addAndMakeVisible(*b);
 
     undoButton.onClick = [this] { undo(); };
+    addAndMakeVisible(resetButton);
+    resetButton.setTooltip("Reinicia el visualizador y el procesado (silencia colas, feedback y estados internos)");
+    resetButton.onClick = [this] { processor.requestReset(); curveEditor.repaint(); };
     redoButton.onClick = [this] { redo(); };
     copyButton.onClick = [this] { copy(); };
     pasteButton.onClick = [this] { paste(); };
@@ -531,7 +535,9 @@ void ModuleTab::resized()
     place(segmentBox, 100);
 
     // Lienzo.
-    curveEditor.setBounds(area.removeFromTop(280).reduced(0, 4));
+    auto curveArea = area.removeFromTop(280).reduced(0, 4);
+    curveEditor.setBounds(curveArea);
+    resetButton.setBounds(curveArea.getRight() - 68, curveArea.getY() + 6, 62, 22);
 
     // Controles del módulo: dos por fila.
     const int perRow = 2;

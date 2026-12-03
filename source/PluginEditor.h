@@ -81,6 +81,7 @@ private:
     CurveEditorComponent curveEditor;
 
     juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
+    juce::TextButton resetButton { "Reset" };
     juce::TextButton copyButton { "Copy" }, pasteButton { "Paste" }, randomButton { "Random" }, duplicateButton { "Dup" };
     juce::TextButton pointButton { "Point" }, curveButton { "Curve" }, stepButton { "Step" }, freeButton { "Free" };
     juce::ComboBox presetBox, segmentBox;

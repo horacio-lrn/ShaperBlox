@@ -109,6 +109,12 @@ Lo que no toca: la señal completa (no hay fade general), los transitorios, las 
 
 Limitación: los cambios de Dry/Wet interno de un módulo siguen aplicándose por bloque. Si los automatizas de forma brusca, puede oírse un pequeño salto.
 
+## Reset del visualizador
+
+El botón **Reset** en la esquina superior derecha de cada curva reinicia el procesado: borra los buffers de retardo, reverb, pitch, time y phaser, y los seguidores de envolvente, y limpia el visualizador. No cambia la curva dibujada ni los parámetros. Úsalo si el visualizador se queda congelado o el sonido se queda en silencio tras un feedback extremo.
+
+El plugin también se protege solo: si un módulo produce valores no válidos (NaN o infinito), el bloque se silencia y el estado se reinicia automáticamente.
+
 ## Orden del rack
 
 Arrastra un efecto en la barra del rack para cambiar el orden en que se procesa. El orden se guarda con el preset.

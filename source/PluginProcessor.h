@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include "ShapeCurve.h"
 #include "DspModules.h"
 
@@ -27,8 +28,14 @@ public:
         void push(float v) noexcept
         {
             const int w = write.load(std::memory_order_relaxed);
-            data[static_cast<std::size_t>(w) % kSize].store(v, std::memory_order_relaxed);
-            write.store(w + 1, std::memory_order_release);
+            data[static_cast<std::size_t>(w) % kSize].store(std::isfinite(v) ? v : 0.0f, std::memory_order_relaxed);
+            // Se reinicia en un múltiplo de kSize para no desbordar el entero.
+            write.store((w + 1) % (int) (kSize * 1024), std::memory_order_release);
+        }
+
+        void clear() noexcept
+        {
+            for (auto& d : data) d.store(0.0f, std::memory_order_relaxed);
         }
     };
 
@@ -61,6 +68,9 @@ public:
 
     // Carga de CPU del último bloque (0 = nada, 1 = todo el presupuesto del bloque).
     float getCpuLoad() const noexcept { return cpuLoad.load(); }
+
+    // Reinicia el estado del procesado y el visualizador (lo ejecuta el hilo de audio en el siguiente bloque).
+    void requestReset() noexcept { resetRequested.store(true, std::memory_order_relaxed); }
 
     // Orden de procesado del rack: posición -> módulo. El audio lo lee sin bloquearse.
     std::array<int, NumModules> getChainOrder() const
@@ -171,6 +181,8 @@ private:
 
     double sampleRate = 44100.0;
     double phase = 0.0;
+    std::atomic<bool> resetRequested { false };
+    void resetDsp() noexcept;
     // Fase propia de cada módulo: cada uno puede ir a su propia velocidad.
     std::array<double, NumModules> modPhase {};
     // Anti-Click: curva aplicada tras la limitación de pendiente, y fundido de entrada/salida de cada módulo.

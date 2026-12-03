@@ -328,6 +328,18 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     juce::ScopedNoDenormals noDenormals;
     const double cpuStartMs = juce::Time::getMillisecondCounterHiRes();
 
+    if (resetRequested.exchange(false))
+        resetDsp();
+
+    // Entrada: cualquier muestra no finita del host se sustituye por silencio antes de procesar.
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        auto* d = buffer.getWritePointer(ch);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            if (!std::isfinite(d[i]))
+                d[i] = 0.0f;
+    }
+
     const int numSamples = buffer.getNumSamples();
     const int numChannels = juce::jmin(2, buffer.getNumChannels());
     auto onFlag = [this](int m)
@@ -568,7 +580,9 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 s.env += (envTarget - s.env) * d.releaseCoeff;
             }
 
-            const double target01 = applyFollower(curveSmooth[mi], s.env, d.mode, d.amount);
+            double target01 = applyFollower(curveSmooth[mi], s.env, d.mode, d.amount);
+        if (!std::isfinite(target01))
+            target01 = 0.0;
             // Anti-Click: la curva aplicada cambia como mucho slewStep por muestra. La curva dibujada no cambia.
             if (acOn)
                 slewVal[mi] += juce::jlimit(-slewStep, slewStep, target01 - slewVal[mi]);
@@ -848,11 +862,62 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
     }
 
+    // Salida: si algún módulo ha producido NaN o infinito, se silencia el bloque y se reinicia el estado.
+    bool badOutput = false;
+    for (int ch = 0; ch < buffer.getNumChannels() && !badOutput; ++ch)
+    {
+        const auto* d = buffer.getReadPointer(ch);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            if (!std::isfinite(d[i])) { badOutput = true; break; }
+    }
+    if (badOutput)
+    {
+        buffer.clear();
+        resetDsp();
+    }
+
     // Carga de CPU: tiempo de proceso frente al tiempo real que dura el bloque.
     const double elapsedMs = juce::Time::getMillisecondCounterHiRes() - cpuStartMs;
     const double budgetMs = 1000.0 * (double) numSamples / sampleRate;
     if (budgetMs > 0.0)
         cpuLoad.store((float) (elapsedMs / budgetMs));
+}
+
+void ShaperBloxProcessor::resetDsp() noexcept
+{
+    for (size_t ch = 0; ch < 2; ++ch)
+    {
+        svfIc1[ch] = svfIc2[ch] = 0.0;
+        crushAcc[ch] = 0.0;
+        crushHeld[ch] = 0.0f;
+
+        pitchShifters[ch].reset();
+        reverbChannels[ch].reset();
+        haasDelays[ch].reset();
+        timeEngines[ch].reset();
+        phasers[ch].reset();
+        flangers[ch].reset();
+        flangerLast[ch] = 0.0f;
+        dryIn[ch] = 0.0f;
+    }
+
+    // Seguidores y suavizados vuelven a la posición actual de cada curva.
+    const double offsetNow = params.offset->load();
+    for (size_t m = 0; m < (size_t) NumModules; ++m)
+    {
+        const double v = curves[m].evaluate(modPhase[m] + offsetNow);
+        curveSmooth[m] = v;
+        slewVal[m] = v;
+        smoothed[m] = v;
+    }
+    envState.fill(EnvState {});
+    compEnv = 0.0;
+    inputEnv = 0.0f;
+    audioAboveM.fill(false);
+
+    scope.clear();
+    scopeMaxVal = 0.0f;
+    scopeCount = 0;
 }
 
 void ShaperBloxProcessor::moveEffectTo(int module, int position)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -21,8 +22,11 @@ public:
         idx = 0;
     }
 
+    void reset() noexcept { std::fill(buf.begin(), buf.end(), 0.0f); }
+
     float process(float x, double delaySamples) noexcept
     {
+        if (!std::isfinite(delaySamples)) delaySamples = 0.0;   // evita índices no válidos con NaN
         buf[(size_t) idx] = x;
         const int size = (int) buf.size();
         double pos = (double) idx - juce::jlimit(0.0, (double) size - 2.0, delaySamples);
@@ -60,6 +64,7 @@ public:
     // ratio = 2^(semitonos/12). Devuelve la señal desplazada.
     float process(float x, double ratio) noexcept
     {
+        if (!std::isfinite(ratio)) ratio = 1.0;
         const int size = (int) delay.size();
         delay[(size_t) writeIdx] = x;
 
@@ -88,6 +93,14 @@ public:
     }
 
     int getLatencySamples() const noexcept { return (int) (window * 0.5); }
+
+    void reset() noexcept
+    {
+        std::fill(delay.begin(), delay.end(), 0.0f);
+        writeIdx = 0;
+        d1 = 0.0;
+        d2 = window * 0.5;
+    }
 
 private:
     std::vector<float> delay;
@@ -120,6 +133,15 @@ public:
             apBuf[i].assign((size_t) (apLen[i] * scale) + spread, 0.0f);
             apIdx[i] = 0;
         }
+    }
+
+    void reset() noexcept
+    {
+        for (auto& b : combBuf) std::fill(b.begin(), b.end(), 0.0f);
+        for (auto& b : apBuf) std::fill(b.begin(), b.end(), 0.0f);
+        combIdx.fill(0);
+        combStore.fill(0.0f);
+        apIdx.fill(0);
     }
 
     float process(float in, float feedback, float damp) noexcept
@@ -212,8 +234,20 @@ public:
         fadeLeft = 0;
     }
 
+    void reset() noexcept
+    {
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        stuttering = false;
+        loopLen = 0.0;
+        winStart = 0.0;
+        fadeLeft = 0;
+        readPos = (double) writeCount - 2.0;
+    }
+
     float process(float x, double speed, double loop) noexcept
     {
+        if (!std::isfinite(speed)) speed = 0.0;
+        if (!std::isfinite(loop)) loop = 0.0;
         buf[(size_t) (writeCount % size)] = x;
         ++writeCount;
         const double wr = (double) writeCount;
@@ -273,7 +307,7 @@ public:
 private:
     float sample(double p) const noexcept
     {
-        if (p < 0.0) return 0.0f;
+        if (!(p >= 0.0) || p > 1.0e12) return 0.0f;   // NaN, negativo o fuera de rango
         const auto i0 = (long long) p;
         const float f = (float) (p - (double) i0);
         const float a = buf[(size_t) (i0 % size)];
