@@ -30,6 +30,7 @@ jobs:
         run: |
           mkdir -p dist
           find build -name "*.vst3" -type d -exec cp -R {} dist/ \;
+          cp README.md dist/
           ls -la dist
 
       - name: Upload artifact

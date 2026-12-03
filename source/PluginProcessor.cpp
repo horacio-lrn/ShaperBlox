@@ -883,6 +883,101 @@ void ShaperBloxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         cpuLoad.store((float) (elapsedMs / budgetMs));
 }
 
+namespace
+{
+// Asigna un valor real a un parámetro del APVTS desde el hilo de la interfaz.
+void setFactoryParam(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float value)
+{
+    if (auto* param = apvts.getParameter(id))
+        param->setValueNotifyingHost(param->getNormalisableRange().convertTo0to1(value));
+}
+}
+
+juce::String ShaperBloxProcessor::getFactoryPresetName(int index)
+{
+    static const juce::StringArray names { "Trance Gate", "Stutter Glitch", "Tape Stop", "Filter Sweep",
+                                           "Dub Space", "Phaser Wash", "Vinyl Dust", "Bitcrush Pulse" };
+    return names[juce::jlimit(0, names.size() - 1, index)];
+}
+
+void ShaperBloxProcessor::loadFactoryPreset(int index)
+{
+    // Punto de partida: todos los parámetros y curvas en su valor por defecto.
+    for (auto* param : getParameters())
+        param->setValueNotifyingHost(param->getDefaultValue());
+    for (auto& c : curves)
+        c.loadPreset(0);
+
+    auto add = [this](int m) { setEffectAdded(m, true); };
+    auto sync = [this](int m, int division)
+    {
+        setFactoryParam(apvts, envPrefix(m) + "TMode", 1.0f);
+        setFactoryParam(apvts, envPrefix(m) + "Div", (float) division);
+    };
+    auto P = [this](const juce::String& id, float v) { setFactoryParam(apvts, id, v); };
+
+    switch (juce::jlimit(0, getNumFactoryPresets() - 1, index))
+    {
+        case 0: // Trance Gate: volumen en corte rítmico (cuadrada, 1/8)
+            add(Volume);
+            P("amount", 1.0f); P("mix", 1.0f);
+            curves[Volume].loadPreset(4);
+            sync(Volume, 1);
+            break;
+
+        case 1: // Stutter Glitch: TimeShaper en stutter sobre cuadrada de 1/4
+            add(TimeShaper);
+            P("tmMode", 0.0f); P("tmBase", 0.0f); P("tmDepth", 1.0f); P("tmSlice", 0.5f); P("tmMix", 1.0f);
+            curves[TimeShaper].loadPreset(4);
+            sync(TimeShaper, 2);
+            break;
+
+        case 2: // Tape Stop: el tiempo se frena en cada compás
+            add(TimeShaper);
+            P("tmMode", 2.0f); P("tmBase", 1.0f); P("tmDepth", 1.0f); P("tmMix", 1.0f);
+            curves[TimeShaper].loadPreset(2);
+            sync(TimeShaper, 4);
+            break;
+
+        case 3: // Filter Sweep: paso bajo con barrido triangular de 1 compás
+            add(Filter);
+            P("filterType", 0.0f); P("filterMix", 1.0f); P("filterBase", 0.2f); P("filterDepth", 1.0f); P("filterRes", 0.5f);
+            curves[Filter].loadPreset(3);
+            sync(Filter, 4);
+            break;
+
+        case 4: // Dub Space: reverb y paneo con Haas
+            add(Reverb);
+            P("revMix", 0.5f); P("revBase", 0.6f); P("revDepth", 0.4f);
+            curves[Reverb].loadPreset(0);
+            add(Pan);
+            P("panMix", 0.5f); P("panHaas", 0.3f); P("panBase", 0.5f); P("panDepth", 0.5f);
+            curves[Pan].loadPreset(1);
+            sync(Pan, 3);
+            break;
+
+        case 5: // Phaser Wash: phaser lento sobre triangular de 1/4
+            add(LiquidShaper);
+            P("liqType", 0.0f); P("liqMix", 0.7f); P("liqFeedback", 0.4f); P("liqBase", 0.3f); P("liqDepth", 0.8f);
+            curves[LiquidShaper].loadPreset(3);
+            sync(LiquidShaper, 2);
+            break;
+
+        case 6: // Vinyl Dust: capa de crepitar constante
+            add(NoiseShaper);
+            P("nzType", 2.0f); P("nzMix", 0.3f); P("nzBase", 0.2f); P("nzDepth", 0.3f);
+            curves[NoiseShaper].loadPreset(0);
+            break;
+
+        default: // 7 Bitcrush Pulse: bits y frecuencia en pulsos de 1/4
+            add(Crush);
+            P("crushMode", 2.0f); P("crushMix", 1.0f); P("crushBase", 0.3f); P("crushDepth", 0.8f);
+            curves[Crush].loadPreset(4);
+            sync(Crush, 2);
+            break;
+    }
+}
+
 void ShaperBloxProcessor::resetDsp() noexcept
 {
     for (size_t ch = 0; ch < 2; ++ch)

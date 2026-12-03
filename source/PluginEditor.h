@@ -157,6 +157,10 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> acOnAtt;
     std::unique_ptr<ComboAtt> acModeAtt;
     std::unique_ptr<SliderAtt> acMsAtt;
+
+    // Presets de fábrica.
+    juce::ComboBox factoryBox;
+    juce::Label factoryLabel;
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::TextButton addButton { "+ Add effect" }, removeButton { "Remove effect" };

@@ -124,12 +124,47 @@ Por defecto: Time → Pitch → Volume → Filter → Drive → Crush → Liquid
 Pendiente de siguientes tandas:
 - Rack con orden de efectos modificable por arrastre (requiere reconstruir la cadena de procesado dinámicamente).
 - Sidechain externo (requiere un segundo bus de entrada en el plugin).
-- Presets de fábrica (contenido).
 - Undo/redo global (hoy solo funciona dentro de cada curva).
 - Mapeo de control MIDI (CC) a parámetros. Hoy el MIDI solo dispara los ciclos.
 - Osciloscopio dedicado. Hoy la señal se ve de fondo en cada curva.
 
-Pendiente: Fase 5 (presets de fábrica, pruebas y empaquetado).
+
+## Presets de fábrica
+
+Selector **Factory** en la fila de Anti-Click. Carga la configuración completa (rack, curvas, parámetros) y reemplaza la actual:
+
+- **Trance Gate:** Volume en cuadrada de 1/8.
+- **Stutter Glitch:** TimeShaper en Stutter sobre cuadrada de 1/4.
+- **Tape Stop:** TimeShaper en Tape-stop con diente de sierra de 1 compás.
+- **Filter Sweep:** filtro paso bajo con barrido triangular de 1 compás.
+- **Dub Space:** reverb y paneo con Haas.
+- **Phaser Wash:** phaser sobre triangular de 1/4.
+- **Vinyl Dust:** capa de crepitar constante.
+- **Bitcrush Pulse:** bits y frecuencia en pulsos de 1/4.
+
+## Pruebas (checklist para FL Studio)
+
+Estas pruebas hay que hacerlas en el DAW, porque la compilación automática no las cubre:
+
+1. Cargar el VST3 en FL Studio (Windows y macOS) y abrir la interfaz sin errores.
+2. Cargar cada preset de fábrica: suena sin clicks, el rack muestra los efectos esperados y el visualizador se mueve.
+3. Añadir y quitar efectos, cambiar su orden arrastrando las pestañas, activar y desactivar cada uno.
+4. Temporización por efecto: dos efectos a distintos tiempos (Sync 1 bar y Hz) suenan independientes.
+5. Trigger MIDI y Audio: el disparo reinicia el LFO de todos los módulos.
+6. Anti-Click ON/OFF en Low, Medium, High y Custom: los clicks desaparecen sin perder transitorios ni los cortes de los gates.
+7. Botón Reset: el visualizador se reinicia y el sonido vuelve tras un feedback extremo.
+8. Guardar y cargar preset propio (.shbx) y reabrir el proyecto de FL Studio: el estado se restaura igual.
+9. Automatización desde FL Studio de un parámetro de un efecto.
+10. Medidor de CPU razonable con el rack completo.
+
+## Instalación
+
+Descarga el artefacto de GitHub (ShaperBlox-Windows o ShaperBlox-macOS). Copia la carpeta `ShaperBlox.vst3` en:
+
+- Windows: `C:\Program Files\Common Files\VST3\`
+- macOS: `/Library/Audio/Plug-Ins/VST3/`
+
+Después vuelve a escanear plugins en FL Studio.
 
 ## Compilación
 

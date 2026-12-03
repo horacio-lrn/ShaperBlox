@@ -69,6 +69,11 @@ public:
     // Carga de CPU del último bloque (0 = nada, 1 = todo el presupuesto del bloque).
     float getCpuLoad() const noexcept { return cpuLoad.load(); }
 
+    // Presets de fábrica: configuraciones listas para usar (rack, curvas y parámetros).
+    static int getNumFactoryPresets() noexcept { return 8; }
+    static juce::String getFactoryPresetName(int index);
+    void loadFactoryPreset(int index);
+
     // Reinicia el estado del procesado y el visualizador (lo ejecuta el hilo de audio en el siguiente bloque).
     void requestReset() noexcept { resetRequested.store(true, std::memory_order_relaxed); }
 

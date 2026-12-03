@@ -738,6 +738,20 @@ ShaperBloxEditor::ShaperBloxEditor(ShaperBloxProcessor& p)
     addCombo(acModeBox, acModeLabel, "Smoothing");
     acModeBox.addItemList({ "Low", "Medium", "High", "Custom" }, 1);
     addSlider(acMsSlider, acMsLabel, "Custom ms");
+    addCombo(factoryBox, factoryLabel, "Factory");
+    for (int i = 0; i < ShaperBloxProcessor::getNumFactoryPresets(); ++i)
+        factoryBox.addItem(ShaperBloxProcessor::getFactoryPresetName(i), i + 1);
+    factoryBox.setTextWhenNothingSelected("Choose");
+    factoryBox.onChange = [this]
+    {
+        const int id = factoryBox.getSelectedId();
+        if (id > 0)
+        {
+            processor.loadFactoryPreset(id - 1);
+            factoryBox.setSelectedId(0, juce::dontSendNotification);
+            syncTabs();
+        }
+    };
     addAndMakeVisible(cpuLabel);
     cpuLabel.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
     addAndMakeVisible(saveButton);
@@ -1008,6 +1022,7 @@ void ShaperBloxEditor::resized()
     acOnButton.setBounds(ra.removeFromLeft(120).reduced(2));
     cell(ra, acModeLabel, acModeBox, 180);
     cell(ra, acMsLabel, acMsSlider, 180);
+    cell(ra, factoryLabel, factoryBox, 220);
     area.removeFromTop(4);
 
     // Disparo común (Trigger y umbral). Sync, división y Rate van en cada pestaña.
