@@ -1061,6 +1061,24 @@ void ShaperBloxProcessor::setStateInformation(const void* data, int sizeInBytes)
     auto tree = juce::ValueTree::fromXml(*xml);
     apvts.replaceState(tree);
 
+    // Cada parámetro se restaura de forma explícita. Reemplazar el árbol entero no siempre
+    // actualiza todos los valores (el host puede seguir con los suyos), y así se evita que
+    // se pierdan ajustes al reabrir el proyecto.
+    for (int i = 0; i < tree.getNumChildren(); ++i)
+    {
+        const auto child = tree.getChild(i);
+        if (! child.hasType("PARAM"))
+            continue;
+
+        const auto id = child.getProperty("id").toString();
+        if (auto* param = apvts.getParameter(id))
+            if (child.hasProperty("value"))
+            {
+                const float value = (float) (double) child.getProperty("value");
+                param->setValueNotifyingHost(param->getNormalisableRange().convertTo0to1(value));
+            }
+    }
+
     // Orden del rack guardado; si falta o no es válido, se mantiene el actual.
     const auto parts = juce::StringArray::fromTokens(tree.getProperty("chainOrder").toString(), ",", "");
     if (parts.size() == (int) NumModules)
